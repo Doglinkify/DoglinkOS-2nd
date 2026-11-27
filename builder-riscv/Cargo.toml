@@ -1,0 +1,14 @@
+[package]
+name = "builder-riscv"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.94"
+builder = { path = "../builder" }
+ovmf-prebuilt = "0.2.1"
+
+[dependencies.DoglinkOS-2nd]
+path = "../kernel"
+artifact = "bin"
+target = "riscv64gc-unknown-none-elf"

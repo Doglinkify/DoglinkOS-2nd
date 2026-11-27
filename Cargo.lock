@@ -225,6 +225,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "builder-riscv"
+version = "0.1.0"
+dependencies = [
+ "DoglinkOS-2nd",
+ "anyhow",
+ "builder",
+ "ovmf-prebuilt",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,5 +1,6 @@
 #![no_std]
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_test() {
     unsafe {
         core::arch::asm!(
@@ -9,6 +10,7 @@ pub fn sys_test() {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_write(fd: usize, buf: &str) {
     unsafe {
         core::arch::asm!(
@@ -21,6 +23,7 @@ pub fn sys_write(fd: usize, buf: &str) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_fork() -> usize {
     let fork_result: usize;
     unsafe {
@@ -33,6 +36,7 @@ pub fn sys_fork() -> usize {
     fork_result
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_exec(path: &str) {
     unsafe {
         core::arch::asm!(
@@ -44,6 +48,7 @@ pub fn sys_exec(path: &str) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_exit() -> ! {
     unsafe {
         core::arch::asm!(
@@ -54,6 +59,7 @@ pub fn sys_exit() -> ! {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 fn raw_sys_read() -> u8 {
     let result: u64;
     unsafe {
@@ -66,6 +72,7 @@ fn raw_sys_read() -> u8 {
     result as u8
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_read() -> u8 {
     let mut ch = raw_sys_read();
     while ch == 0xff {
@@ -74,6 +81,7 @@ pub fn sys_read() -> u8 {
     ch
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_waitpid(pid: usize) {
     unsafe {
         core::arch::asm!(
@@ -84,6 +92,7 @@ pub fn sys_waitpid(pid: usize) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_getpid() -> usize {
     unsafe {
         let res;
@@ -96,6 +105,7 @@ pub fn sys_getpid() -> usize {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_getticks() -> usize {
     unsafe {
         let res;
@@ -108,6 +118,7 @@ pub fn sys_getticks() -> usize {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_info(tp: u64) -> Option<usize> {
     unsafe {
         let res;
@@ -124,6 +135,7 @@ pub fn sys_info(tp: u64) -> Option<usize> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_open(name: &str, do_create: bool) -> Option<usize> {
     unsafe {
         let res;
@@ -142,6 +154,7 @@ pub fn sys_open(name: &str, do_create: bool) -> Option<usize> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_read2(fd: usize, buf: &mut [u8]) {
     unsafe {
         core::arch::asm!(
@@ -154,6 +167,7 @@ pub fn sys_read2(fd: usize, buf: &mut [u8]) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_read3(fd: usize, buf: &mut [u8]) -> usize {
     unsafe {
         let res;
@@ -173,6 +187,7 @@ pub const SEEK_CUR: usize = 0;
 pub const SEEK_END: usize = 1;
 pub const SEEK_SET: usize = 2;
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_seek(fd: usize, offset: isize, from: usize) -> usize {
     unsafe {
         let res;
@@ -188,6 +203,7 @@ pub fn sys_seek(fd: usize, offset: isize, from: usize) -> usize {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_close(fd: usize) {
     unsafe {
         core::arch::asm!(
@@ -198,6 +214,7 @@ pub fn sys_close(fd: usize) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_remove(name: &str) {
     unsafe {
         core::arch::asm!(
@@ -209,6 +226,7 @@ pub fn sys_remove(name: &str) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_mount(typ: usize, disk: usize, part: usize, mountpoint: &str) {
     unsafe {
         core::arch::asm!(
@@ -254,6 +272,7 @@ impl DirEntry {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_opendir(path: &str) -> Option<usize> {
     unsafe {
         let res;
@@ -271,6 +290,7 @@ pub fn sys_opendir(path: &str) -> Option<usize> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_getdents(fd: usize, entries: &mut [DirEntry]) -> Option<usize> {
     unsafe {
         let res;
@@ -289,6 +309,7 @@ pub fn sys_getdents(fd: usize, entries: &mut [DirEntry]) -> Option<usize> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_closedir(fd: usize) {
     unsafe {
         core::arch::asm!(
@@ -308,6 +329,7 @@ pub const IPC_CMD_BIND: usize = 5;
 pub const IPC_CMD_CONNECT: usize = 6;
 pub const IPC_CMD_ACCEPT: usize = 7;
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_ipc(
     cmd: usize,
     arg0: usize,
@@ -333,6 +355,7 @@ pub fn sys_ipc(
     ret
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_ipc_create() -> Option<(usize, usize)> {
     let left: isize;
     let right: usize;
@@ -352,10 +375,12 @@ pub fn sys_ipc_create() -> Option<(usize, usize)> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_ipc_send(handle: usize, buf: &[u8]) -> isize {
     sys_ipc(IPC_CMD_SEND, handle, buf.as_ptr() as usize, buf.len(), 0, 0)
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_ipc_recv(handle: usize, buf: &mut [u8]) -> isize {
     sys_ipc(
         IPC_CMD_RECV,
@@ -367,25 +392,319 @@ pub fn sys_ipc_recv(handle: usize, buf: &mut [u8]) -> isize {
     )
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_ipc_close(handle: usize) -> isize {
     sys_ipc(IPC_CMD_CLOSE, handle, 0, 0, 0, 0)
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_ipc_dup(handle: usize) -> Option<usize> {
     let res = sys_ipc(IPC_CMD_DUP, handle, 0, 0, 0, 0);
     if res < 0 { None } else { Some(res as usize) }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_ipc_bind(name: &str) -> Option<usize> {
     let res = sys_ipc(IPC_CMD_BIND, name.as_ptr() as usize, name.len(), 0, 0, 0);
     if res < 0 { None } else { Some(res as usize) }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn sys_ipc_connect(name: &str) -> Option<usize> {
     let res = sys_ipc(IPC_CMD_CONNECT, name.as_ptr() as usize, name.len(), 0, 0, 0);
     if res < 0 { None } else { Some(res as usize) }
 }
 
+#[cfg(target_arch = "x86_64")]
+pub fn sys_ipc_accept(handle: usize) -> Option<usize> {
+    let res = sys_ipc(IPC_CMD_ACCEPT, handle, 0, 0, 0, 0);
+    if res < 0 { None } else { Some(res as usize) }
+}
+
+#[cfg(target_arch = "riscv64")]
+#[inline]
+fn riscv_syscall0(number: usize) -> usize {
+    let result: usize;
+    unsafe {
+        core::arch::asm!("ecall", in("a7") number, lateout("a0") result);
+    }
+    result
+}
+
+#[cfg(target_arch = "riscv64")]
+#[inline]
+fn riscv_syscall1(number: usize, arg0: usize) -> usize {
+    let result: usize;
+    unsafe {
+        core::arch::asm!("ecall", in("a7") number, inlateout("a0") arg0 => result);
+    }
+    result
+}
+
+#[cfg(target_arch = "riscv64")]
+#[inline]
+fn riscv_syscall2(number: usize, arg0: usize, arg1: usize) -> usize {
+    let result: usize;
+    unsafe {
+        core::arch::asm!("ecall", in("a7") number, inlateout("a0") arg0 => result, in("a1") arg1);
+    }
+    result
+}
+
+#[cfg(target_arch = "riscv64")]
+#[inline]
+fn riscv_syscall3(number: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+    let result: usize;
+    unsafe {
+        core::arch::asm!("ecall", in("a7") number, inlateout("a0") arg0 => result, in("a1") arg1, in("a2") arg2);
+    }
+    result
+}
+
+#[cfg(target_arch = "riscv64")]
+#[inline]
+fn riscv_syscall5(
+    number: usize,
+    arg0: usize,
+    arg1: usize,
+    arg2: usize,
+    arg3: usize,
+    arg4: usize,
+) -> usize {
+    let result: usize;
+    unsafe {
+        core::arch::asm!(
+            "ecall",
+            in("a7") number,
+            inlateout("a0") arg0 => result,
+            in("a1") arg1,
+            in("a2") arg2,
+            in("a3") arg3,
+            in("a4") arg4,
+        );
+    }
+    result
+}
+
+#[cfg(target_arch = "riscv64")]
+#[inline]
+fn riscv_syscall6(
+    number: usize,
+    arg0: usize,
+    arg1: usize,
+    arg2: usize,
+    arg3: usize,
+    arg4: usize,
+    arg5: usize,
+) -> usize {
+    let result: usize;
+    unsafe {
+        core::arch::asm!("ecall", in("a7") number, inlateout("a0") arg0 => result, in("a1") arg1, in("a2") arg2, in("a3") arg3, in("a4") arg4, in("a5") arg5);
+    }
+    result
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_test() {
+    riscv_syscall0(0);
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_write(fd: usize, buf: &str) {
+    riscv_syscall3(1, fd, buf.as_ptr() as usize, buf.len());
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_fork() -> usize {
+    riscv_syscall0(2)
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_exec(path: &str) {
+    riscv_syscall2(3, path.as_ptr() as usize, path.len());
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_exit() -> ! {
+    riscv_syscall0(4);
+    unreachable!()
+}
+
+#[cfg(target_arch = "riscv64")]
+fn raw_sys_read() -> u8 {
+    riscv_syscall0(5) as u8
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_read() -> u8 {
+    let mut ch = raw_sys_read();
+    while ch == 0xff {
+        ch = raw_sys_read();
+    }
+    ch
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_waitpid(pid: usize) {
+    riscv_syscall1(8, pid);
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_getpid() -> usize {
+    riscv_syscall0(9)
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_getticks() -> usize {
+    riscv_syscall0(10)
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_info(tp: u64) -> Option<usize> {
+    match riscv_syscall1(11, tp as usize) {
+        usize::MAX => None,
+        value => Some(value),
+    }
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_open(name: &str, do_create: bool) -> Option<usize> {
+    match riscv_syscall3(12, name.as_ptr() as usize, name.len(), do_create as usize) {
+        usize::MAX => None,
+        value => Some(value),
+    }
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_read2(fd: usize, buf: &mut [u8]) {
+    riscv_syscall3(13, fd, buf.as_mut_ptr() as usize, buf.len());
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_read3(fd: usize, buf: &mut [u8]) -> usize {
+    riscv_syscall3(22, fd, buf.as_mut_ptr() as usize, buf.len())
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_seek(fd: usize, offset: isize, from: usize) -> usize {
+    riscv_syscall3(14, fd, offset as usize, from)
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_close(fd: usize) {
+    riscv_syscall1(15, fd);
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_remove(name: &str) {
+    riscv_syscall2(16, name.as_ptr() as usize, name.len());
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_mount(typ: usize, disk: usize, part: usize, mountpoint: &str) {
+    riscv_syscall5(
+        17,
+        typ,
+        disk,
+        part,
+        mountpoint.as_ptr() as usize,
+        mountpoint.len(),
+    );
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_opendir(path: &str) -> Option<usize> {
+    match riscv_syscall2(18, path.as_ptr() as usize, path.len()) {
+        usize::MAX => None,
+        value => Some(value),
+    }
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_getdents(fd: usize, entries: &mut [DirEntry]) -> Option<usize> {
+    match riscv_syscall3(19, fd, entries.as_mut_ptr() as usize, entries.len()) {
+        usize::MAX => None,
+        value => Some(value),
+    }
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_closedir(fd: usize) {
+    riscv_syscall1(20, fd);
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_ipc(
+    cmd: usize,
+    arg0: usize,
+    arg1: usize,
+    arg2: usize,
+    arg3: usize,
+    arg4: usize,
+) -> isize {
+    riscv_syscall6(21, cmd, arg0, arg1, arg2, arg3, arg4) as isize
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_ipc_create() -> Option<(usize, usize)> {
+    let left: isize;
+    let right: usize;
+    unsafe {
+        core::arch::asm!(
+            "ecall",
+            in("a7") 21usize,
+            inlateout("a0") IPC_CMD_CREATE => left,
+            lateout("a1") right,
+        );
+    }
+    if left < 0 {
+        None
+    } else {
+        Some((left as usize, right))
+    }
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_ipc_send(handle: usize, buf: &[u8]) -> isize {
+    sys_ipc(IPC_CMD_SEND, handle, buf.as_ptr() as usize, buf.len(), 0, 0)
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_ipc_recv(handle: usize, buf: &mut [u8]) -> isize {
+    sys_ipc(
+        IPC_CMD_RECV,
+        handle,
+        buf.as_mut_ptr() as usize,
+        buf.len(),
+        0,
+        0,
+    )
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_ipc_close(handle: usize) -> isize {
+    sys_ipc(IPC_CMD_CLOSE, handle, 0, 0, 0, 0)
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_ipc_dup(handle: usize) -> Option<usize> {
+    let res = sys_ipc(IPC_CMD_DUP, handle, 0, 0, 0, 0);
+    if res < 0 { None } else { Some(res as usize) }
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_ipc_bind(name: &str) -> Option<usize> {
+    let res = sys_ipc(IPC_CMD_BIND, name.as_ptr() as usize, name.len(), 0, 0, 0);
+    if res < 0 { None } else { Some(res as usize) }
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_ipc_connect(name: &str) -> Option<usize> {
+    let res = sys_ipc(IPC_CMD_CONNECT, name.as_ptr() as usize, name.len(), 0, 0, 0);
+    if res < 0 { None } else { Some(res as usize) }
+}
+
+#[cfg(target_arch = "riscv64")]
 pub fn sys_ipc_accept(handle: usize) -> Option<usize> {
     let res = sys_ipc(IPC_CMD_ACCEPT, handle, 0, 0, 0, 0);
     if res < 0 { None } else { Some(res as usize) }

@@ -1,4 +1,3 @@
-mod alloc;
 pub mod memory;
 pub mod uart;
 

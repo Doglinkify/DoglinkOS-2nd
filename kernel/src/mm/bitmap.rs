@@ -1,12 +1,18 @@
-use bit_field::BitField;
-
+/// Bitmap and reference-count storage used by physical page-frame allocators.
+///
+/// A set bitmap bit denotes a free physical page.  Callers choose the index
+/// space (currently physical page number) and must keep non-RAM holes clear.
 pub struct PageMan(pub &'static mut [usize], &'static mut [u8]);
 
 #[allow(clippy::len_without_is_empty)]
 impl PageMan {
     pub fn calc_size(len: u64) -> (u64, u64, u64) {
-        let tmp = len.div_ceil(64);
-        (tmp, len, tmp * 8 + len)
+        let bitmap_words = len.div_ceil(usize::BITS as u64);
+        (
+            bitmap_words,
+            len,
+            bitmap_words * core::mem::size_of::<usize>() as u64 + len,
+        )
     }
 
     pub fn new(bmp: &'static mut [usize], refcnt: &'static mut [u8]) -> Self {
@@ -16,23 +22,32 @@ impl PageMan {
     }
 
     pub fn len(&self) -> usize {
-        self.0.len() * 64
+        self.1.len()
     }
 
     pub fn set(&mut self, pos: usize, value: bool) {
-        let byte_pos = pos / 64;
-        let bit_pos = pos % 64;
-        self.0[byte_pos].set_bit(bit_pos, value);
+        let word = pos / usize::BITS as usize;
+        let bit = pos % usize::BITS as usize;
+        let mask = 1_usize << bit;
+        if value {
+            self.0[word] |= mask;
+        } else {
+            self.0[word] &= !mask;
+        }
     }
 
     pub fn get(&self, pos: usize) -> bool {
-        let byte_pos = pos / 64;
-        let bit_pos = pos % 64;
-        self.0[byte_pos].get_bit(bit_pos)
+        let word = pos / usize::BITS as usize;
+        let bit = pos % usize::BITS as usize;
+        self.0[word] & (1_usize << bit) != 0
     }
 
-    pub fn set_range(&mut self, l: usize, r: usize, value: bool) {
-        for pos in l..r {
+    pub fn set_range(&mut self, start: usize, end: usize, value: bool) {
+        assert!(
+            start <= end && end <= self.len(),
+            "PageMan range outside bitmap"
+        );
+        for pos in start..end {
             self.set(pos, value);
         }
     }

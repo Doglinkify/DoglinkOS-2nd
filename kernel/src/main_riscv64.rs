@@ -28,7 +28,7 @@ extern "C" fn kmain() -> ! {
     memory::init();
     DoglinkOS_2nd::println!("[INFO] kmain: RISC-V bring-up complete; waiting for interrupts");
     loop {
-        unsafe { core::arch::asm!("wfi") };
+        riscv::asm::wfi();
     }
 }
 
@@ -36,6 +36,6 @@ extern "C" fn kmain() -> ! {
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     DoglinkOS_2nd::println!("panic: kernel panic during RV64 bring-up");
     loop {
-        unsafe { core::arch::asm!("wfi") };
+        riscv::asm::wfi();
     }
 }

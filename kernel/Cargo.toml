@@ -6,6 +6,11 @@ edition = "2024"
 [dependencies]
 limine = "0.6.5"
 
+[target.'cfg(target_arch = "riscv64")'.dependencies]
+good_memory_allocator = "0.1.7"
+riscv = "0.13.0"
+spin = "0.9.8"
+
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 good_memory_allocator = "0.1.7"
 raw-cpuid = "11.3.0"

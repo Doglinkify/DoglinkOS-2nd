@@ -1,38 +1,50 @@
 pub mod bitmap;
+pub mod frame_alloc;
+
+#[cfg(target_arch = "x86_64")]
 pub mod dma;
+#[cfg(target_arch = "x86_64")]
 pub mod page_alloc;
+#[cfg(target_arch = "x86_64")]
 pub mod paging;
 
-use good_memory_allocator::SpinLockedAllocator;
-use limine::request::HhdmRequest;
-use spin::Mutex;
+use core::sync::atomic::{AtomicU64, Ordering};
 
-#[used]
-#[unsafe(link_section = ".requests")]
-static HHDM_REQUEST: HhdmRequest = HhdmRequest::new();
+use good_memory_allocator::SpinLockedAllocator;
 
 #[global_allocator]
 static ALLOCATOR: SpinLockedAllocator = SpinLockedAllocator::empty();
 
-pub static OFFSET: Mutex<u64> = Mutex::new(0);
+static OFFSET: AtomicU64 = AtomicU64::new(0);
+const INITIAL_HEAP_PAGES: usize = 2048;
 
+/// Initialise common Limine physical-frame and heap allocation state.
 pub fn init() {
-    let res = HHDM_REQUEST.response().unwrap();
-    {
-        *OFFSET.lock() = res.offset;
-    }
-    self::page_alloc::init();
-    let heap_start_address = phys_to_virt(
-        self::page_alloc::find_continuous_mem(2048)
-            .expect("mm: unable to reserve initial kernel heap"),
-    );
+    let offset = frame_alloc::init();
+    OFFSET.store(offset, Ordering::Release);
+
+    let heap_physical = frame_alloc::find_continuous_mem(INITIAL_HEAP_PAGES)
+        .expect("mm: unable to reserve initial kernel heap");
+    let heap_size = INITIAL_HEAP_PAGES * frame_alloc::PAGE_SIZE;
+
     unsafe {
-        ALLOCATOR.init(heap_start_address as usize, 8 * 1024 * 1024);
+        ALLOCATOR.init(phys_to_virt(heap_physical) as usize, heap_size);
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    {
+        crate::println!(
+            "[DEBUG] mm: initialized {} MiB heap at physical 0x{heap_physical:x}",
+            heap_size / (1024 * 1024)
+        );
+        frame_alloc::test();
     }
 }
 
-pub fn phys_to_virt(addr: u64) -> u64 {
-    addr + *OFFSET.lock()
+pub fn phys_to_virt(address: u64) -> u64 {
+    address
+        .checked_add(OFFSET.load(Ordering::Acquire))
+        .expect("mm: physical-to-virtual address overflow")
 }
 
 pub fn convert_unit(size: u64) -> (f32, &'static str) {

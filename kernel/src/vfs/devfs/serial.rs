@@ -12,12 +12,12 @@ impl VfsFile for SerialDevice {
     }
 
     fn read(&mut self, buf: &mut [u8]) -> usize {
-        if !crate::console::serial::SERIAL_OK.load(Ordering::Relaxed) {
+        if !crate::arch::uart::SERIAL_OK.load(Ordering::Relaxed) {
             return 0;
         }
         let mut count = 0;
         while count < buf.len() {
-            match crate::console::serial::read() {
+            match crate::arch::uart::read() {
                 Some(b) => {
                     buf[count] = b;
                     count += 1;
@@ -29,10 +29,10 @@ impl VfsFile for SerialDevice {
     }
 
     fn write(&mut self, buf: &[u8]) -> usize {
-        if !crate::console::serial::SERIAL_OK.load(Ordering::Relaxed) {
+        if !crate::arch::uart::SERIAL_OK.load(Ordering::Relaxed) {
             return buf.len();
         }
-        crate::console::serial::write_bytes(buf);
+        crate::arch::uart::write_bytes(buf);
         buf.len()
     }
 

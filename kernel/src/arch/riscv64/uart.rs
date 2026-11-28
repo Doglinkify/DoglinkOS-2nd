@@ -1,10 +1,18 @@
-/// Write through OpenSBI's legacy console extension.
-///
-/// Limine owns the active page tables during this bring-up and does not promise
-/// an identity mapping for QEMU's UART MMIO page. The QEMU `virt` OpenSBI
-/// firmware supports this extension, so it is the safe earliest console.
-pub fn init() {}
+use core::sync::atomic::{AtomicBool, Ordering};
 
+pub(crate) static SERIAL_OK: AtomicBool = AtomicBool::new(false);
+
+/// Initialize the OpenSBI legacy-console backend.
+pub fn init() {
+    SERIAL_OK.store(true, Ordering::Relaxed);
+}
+
+/// OpenSBI's legacy console interface has no non-blocking input operation.
+pub fn read() -> Option<u8> {
+    None
+}
+
+/// Blocking write through OpenSBI's legacy console extension.
 pub fn write(byte: u8) {
     unsafe {
         core::arch::asm!(
@@ -16,8 +24,12 @@ pub fn write(byte: u8) {
     }
 }
 
-pub fn write_str(value: &str) {
-    for byte in value.bytes() {
+pub fn write_bytes(buf: &[u8]) {
+    for &byte in buf {
         write(byte);
     }
+}
+
+pub fn write_str(value: &str) {
+    write_bytes(value.as_bytes());
 }

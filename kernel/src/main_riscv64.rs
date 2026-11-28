@@ -1,4 +1,7 @@
-use DoglinkOS_2nd::arch::riscv64::{memory, uart};
+use DoglinkOS_2nd::{
+    arch::{memory, uart},
+    console,
+};
 use limine::BaseRevision;
 use limine::{RequestsEndMarker, RequestsStartMarker};
 
@@ -26,16 +29,12 @@ extern "C" fn kmain() -> ! {
     }
 
     memory::init();
+    console::init();
     DoglinkOS_2nd::println!("[INFO] kmain: RISC-V bring-up complete; waiting for interrupts");
-    loop {
-        riscv::asm::wfi();
-    }
+    DoglinkOS_2nd::arch::halt()
 }
 
 #[panic_handler]
-fn panic(_info: &core::panic::PanicInfo) -> ! {
-    DoglinkOS_2nd::println!("panic: kernel panic during RV64 bring-up");
-    loop {
-        riscv::asm::wfi();
-    }
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    DoglinkOS_2nd::panic::handle(info)
 }

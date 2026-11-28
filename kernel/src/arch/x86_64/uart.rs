@@ -15,7 +15,7 @@ fn inb(port: u16) -> u8 {
     unsafe { PortReadOnly::new(port).read() }
 }
 
-pub(super) fn init() {
+pub fn init() {
     outb(PORT + 1, 0x00); // Disable all interrupts
     outb(PORT + 3, 0x80); // Enable DLAB (set baud rate divisor)
     outb(PORT, 0x01); // Set divisor to 1 (lo byte) 115200 baud

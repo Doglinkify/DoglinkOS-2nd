@@ -7,17 +7,14 @@ use std::process::Command;
 
 fn main() -> anyhow::Result<()> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let assets = workspace.join("builder/assets");
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let kernel = Path::new(env!("CARGO_BIN_FILE_DOGLINKOS_2ND"));
     let image = workspace.join("DoglinkOS-2nd-riscv64.img");
 
     let files = BTreeMap::from([
         ("kernel", kernel.to_path_buf()),
-        (
-            "efi/boot/bootriscv64.efi",
-            assets.join("riscv64/BOOTRISCV64.EFI"),
-        ),
-        ("limine.conf", assets.join("riscv64/limine.conf")),
+        ("efi/boot/bootriscv64.efi", assets.join("BOOTRISCV64.EFI")),
+        ("limine.conf", assets.join("limine.conf")),
     ]);
     ImageBuilder::build(files, &image).context("failed to create RV64 UEFI disk image")?;
     println!("Created RISC-V UEFI disk image at {}", image.display());
@@ -47,11 +44,24 @@ fn boot(image: &Path) -> anyhow::Result<()> {
         .args([
             "-machine",
             "virt",
+            "-cpu",
+            "rv64",
             "-m",
-            "256m",
+            "512m",
             "-smp",
             "1",
-            "-nographic",
+            "-net",
+            "none",
+            "-device",
+            "ramfb",
+            "-device",
+            "qemu-xhci",
+            "-device",
+            "usb-kbd",
+            "-device",
+            "virtio-tablet-pci",
+            "-device",
+            "virtio-mouse-pci",
             "-serial",
             "mon:stdio",
             "-drive",

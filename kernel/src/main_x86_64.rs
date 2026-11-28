@@ -1,5 +1,6 @@
 use DoglinkOS_2nd::acpi::parse_madt;
 use DoglinkOS_2nd::apic::{io::init as init_ioapic, local::init as init_lapic};
+use DoglinkOS_2nd::arch::memory::init as init_mm;
 use DoglinkOS_2nd::blockdev::ahci::init as init_ahci;
 use DoglinkOS_2nd::blockdev::nvme::init as init_nvme;
 use DoglinkOS_2nd::console::init as init_console;
@@ -7,7 +8,6 @@ use DoglinkOS_2nd::cpu::show_cpu_info;
 use DoglinkOS_2nd::inputdev::init as init_inputdev;
 use DoglinkOS_2nd::int::init as init_interrupt;
 use DoglinkOS_2nd::mm::dma::test as test_dma;
-use DoglinkOS_2nd::mm::init as init_mm;
 use DoglinkOS_2nd::mm::page_alloc::test as test_page_alloc;
 use DoglinkOS_2nd::net::init as init_net;
 use DoglinkOS_2nd::pcie::enumrate::doit;
@@ -118,13 +118,7 @@ fn show_pcie_info() {
 
 #[panic_handler]
 fn rust_panic(info: &core::panic::PanicInfo) -> ! {
-    println!("panic: {:#?}", info);
-    hang();
-}
-
-#[allow(clippy::empty_loop)]
-fn hang() -> ! {
-    loop {}
+    DoglinkOS_2nd::panic::handle(info)
 }
 
 fn idle() -> ! {

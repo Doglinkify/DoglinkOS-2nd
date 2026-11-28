@@ -11,6 +11,7 @@ extern crate alloc;
 
 pub mod arch;
 pub mod mm;
+pub mod panic;
 
 // The existing kernel implementation is the x86_64/PC backend. Keep it out
 // of the RV64 bring-up build until its architecture boundaries are extracted.
@@ -20,9 +21,7 @@ pub mod acpi;
 pub mod apic;
 #[cfg(target_arch = "x86_64")]
 pub mod blockdev;
-#[cfg(target_arch = "x86_64")]
 pub mod cmdline;
-#[cfg(target_arch = "x86_64")]
 pub mod console;
 #[cfg(target_arch = "x86_64")]
 pub mod cpu;
@@ -40,7 +39,6 @@ pub mod power;
 pub mod rtc;
 #[cfg(target_arch = "x86_64")]
 pub mod sound;
-#[cfg(target_arch = "x86_64")]
 pub mod stdio;
 #[cfg(target_arch = "x86_64")]
 pub mod task;

@@ -3,7 +3,7 @@ use core::sync::atomic::{AtomicI16, AtomicU8, Ordering};
 use os_terminal::{MouseButton, MouseInput};
 use x86_64::instructions::port::{PortReadOnly, PortWriteOnly};
 
-use crate::console::serial;
+use crate::arch::uart;
 
 #[derive(Debug)]
 enum Error {
@@ -39,8 +39,8 @@ fn submit_echo() {
     let mut terminal = crate::console::TERMINAL.lock();
     while let Some(b) = crate::console::ECHO_BUFFER.pop() {
         if echo {
-            if crate::stdio::serial_enabled() && serial::SERIAL_OK.load(Ordering::Relaxed) {
-                serial::write(b);
+            if crate::stdio::serial_enabled() && uart::SERIAL_OK.load(Ordering::Relaxed) {
+                uart::write(b);
             }
             terminal.process(&[b]);
         }

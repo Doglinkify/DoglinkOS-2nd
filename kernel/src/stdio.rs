@@ -1,6 +1,9 @@
 use core::sync::atomic::{AtomicU8, Ordering};
 
-use crate::console::{self, ECHO_FLAG, serial};
+use crate::{
+    arch::uart,
+    console::{self, ECHO_FLAG},
+};
 
 #[repr(u8)]
 #[derive(Copy, Clone, Eq, PartialEq)]
@@ -49,24 +52,11 @@ pub fn tty_enabled() -> bool {
 }
 
 pub fn write_stdout(buf: &[u8]) {
-    if tty_enabled() {
-        console::TERMINAL.lock().process(buf);
-    }
-    if serial_enabled() && serial::SERIAL_OK.load(Ordering::Relaxed) {
-        serial::write_bytes(buf);
-    }
+    console::write_stdout(buf);
 }
 
 pub fn write_stderr(buf: &[u8]) {
-    if tty_enabled() {
-        let mut terminal = console::TERMINAL.lock();
-        terminal.process(b"\x1b[31m");
-        terminal.process(buf);
-        terminal.process(b"\x1b[0m");
-    }
-    if serial_enabled() && serial::SERIAL_OK.load(Ordering::Relaxed) {
-        serial::write_bytes(buf);
-    }
+    console::write_stderr(buf);
 }
 
 pub fn read_stdin() -> Option<u8> {
@@ -79,17 +69,17 @@ pub fn read_stdin() -> Option<u8> {
 }
 
 fn read_serial() -> Option<u8> {
-    if !serial::SERIAL_OK.load(Ordering::Relaxed) {
+    if !uart::SERIAL_OK.load(Ordering::Relaxed) {
         return None;
     }
-    let mut res = serial::read();
+    let mut res = uart::read();
     if let Some(mut b) = res {
         if b == b'\r' {
             b = b'\n';
             res = Some(b);
         }
         if ECHO_FLAG.load(Ordering::Relaxed) {
-            serial::write(b);
+            uart::write(b);
             if tty_enabled() {
                 console::TERMINAL.lock().process(&[b]);
             }

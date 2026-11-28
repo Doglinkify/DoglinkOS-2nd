@@ -31,14 +31,11 @@ pub fn init() {
         ALLOCATOR.init(phys_to_virt(heap_physical) as usize, heap_size);
     }
 
-    #[cfg(target_arch = "riscv64")]
-    {
-        crate::println!(
-            "[DEBUG] mm: initialized {} MiB heap at physical 0x{heap_physical:x}",
-            heap_size / (1024 * 1024)
-        );
-        frame_alloc::test();
-    }
+    crate::println!(
+        "[DEBUG] mm: initialized {} MiB heap at physical 0x{heap_physical:x}",
+        heap_size / (1024 * 1024)
+    );
+    frame_alloc::test();
 }
 
 pub fn phys_to_virt(address: u64) -> u64 {

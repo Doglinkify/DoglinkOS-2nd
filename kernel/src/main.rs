@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+use DoglinkOS_2nd::arch::interrupt::init as init_interrupt;
 use DoglinkOS_2nd::arch::memory::init as init_mm;
 use DoglinkOS_2nd::console::init as init_console;
 use DoglinkOS_2nd::println;
@@ -19,8 +20,6 @@ use DoglinkOS_2nd::cpu::show_cpu_info;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::inputdev::init as init_inputdev;
 #[cfg(target_arch = "x86_64")]
-use DoglinkOS_2nd::int::init as init_interrupt;
-#[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::mm::dma::test as test_dma;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::mm::page_alloc::test as test_page_alloc;
@@ -28,9 +27,8 @@ use DoglinkOS_2nd::mm::page_alloc::test as test_page_alloc;
 use DoglinkOS_2nd::net::init as init_net;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::pcie::enumrate::{doit, test as test_pcie};
-
 #[cfg(target_arch = "x86_64")]
-use DoglinkOS_2nd::task::{init as init_task, init_sse, reset_gdt};
+use DoglinkOS_2nd::task::{init as init_task, init_sse};
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::vfs::init as init_vfs;
 #[cfg(target_arch = "x86_64")]
@@ -66,6 +64,8 @@ extern "C" fn kmain() -> ! {
                  |___/"
     );
 
+    init_interrupt();
+
     #[cfg(target_arch = "x86_64")]
     x86_64_main();
 
@@ -78,8 +78,6 @@ extern "C" fn kmain() -> ! {
 
 #[cfg(target_arch = "x86_64")]
 fn x86_64_main() -> ! {
-    reset_gdt();
-    init_interrupt();
     init_lapic();
     let lapic_id = DoglinkOS_2nd::apic::local::lapic_id() as u8;
     println!("[DEBUG] kmain: local apic id is {lapic_id}");

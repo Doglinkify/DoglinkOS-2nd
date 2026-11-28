@@ -27,9 +27,13 @@ pub static IDT: Lazy<InterruptDescriptorTable> = Lazy::new(|| {
     temp
 });
 
+/// MSI vector reserved for xHCI.
 pub const XHCI_MSI_VECTOR: u8 = 0x50;
 
 pub fn init() {
+    // IDT gates capture the active code-segment selector, so install the
+    // kernel GDT and TSS before constructing/loading the IDT.
+    crate::task::reset_gdt();
     println!("[INFO] interrupt: init() called");
     IDT.load();
     println!("[INFO] interrupt: it didn't crash!");

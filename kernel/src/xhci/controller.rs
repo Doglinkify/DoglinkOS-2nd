@@ -635,7 +635,7 @@ impl ControllerResources {
         let data_offset = msi_data_offset(capability.offset as usize, control);
         let destination = crate::apic::local::lapic_id() as u64;
         let address = 0xfee0_0000u64 | (destination << 12);
-        let vector = crate::int::XHCI_MSI_VECTOR;
+        let vector = crate::arch::interrupt::XHCI_MSI_VECTOR;
         unsafe {
             config.write_u32(capability.offset as usize + 4, address as u32);
             if control & MSI_CONTROL_64BIT != 0 {

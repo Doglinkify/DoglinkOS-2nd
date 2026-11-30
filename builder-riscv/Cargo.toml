@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.94"
+argh = "0.1.13"
 builder = { path = "../builder" }
 ovmf-prebuilt = "0.2.1"
 

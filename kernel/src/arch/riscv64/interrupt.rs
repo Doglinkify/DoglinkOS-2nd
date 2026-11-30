@@ -90,13 +90,14 @@ unsafe extern "C" {
 }
 
 /// Install the supervisor trap vector and enable the standard supervisor
-/// interrupt classes. Platform interrupt-controller setup remains separate.
+/// interrupt classes. Global supervisor interrupts remain disabled until the
+/// platform controllers and timer have been initialized.
 pub fn init() {
     unsafe {
         asm!(
+            "csrc sstatus, {interrupt_enable}",
             "csrw stvec, {entry}",
             "csrs sie, {sources}",
-            "csrs sstatus, {interrupt_enable}",
             entry = in(reg) riscv64_trap_entry as *const () as usize,
             sources = in(reg) (1usize << SUPERVISOR_SOFTWARE_INTERRUPT)
                 | (1usize << SUPERVISOR_TIMER_INTERRUPT)
@@ -106,6 +107,17 @@ pub fn init() {
         );
     }
     println!("[INFO] interrupt: RISC-V supervisor trap vector installed");
+}
+
+/// Enable global supervisor interrupts after platform interrupt setup.
+pub fn enable() {
+    unsafe {
+        asm!(
+            "csrs sstatus, {interrupt_enable}",
+            interrupt_enable = in(reg) 1usize << 1,
+            options(nostack),
+        );
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -127,10 +139,20 @@ extern "C" fn riscv64_trap_handler() {
 
     let code = scause & SCAUSE_CODE_MASK;
     if scause & SCAUSE_INTERRUPT_BIT != 0 {
-        println!("[WARN] interrupt: unhandled RISC-V supervisor interrupt {code}");
-        // No PLIC/CLINT driver is wired in yet. Mask the source so an asserted
-        // interrupt cannot retrigger forever while the rest of the kernel runs.
-        unsafe { asm!("csrc sie, {source}", source = in(reg) 1usize << code, options(nostack)) };
+        match code {
+            SUPERVISOR_TIMER_INTERRUPT => {
+                crate::arch::platform_interrupts::handle_timer_interrupt()
+            }
+            SUPERVISOR_EXTERNAL_INTERRUPT => {
+                crate::arch::platform_interrupts::handle_external_interrupt()
+            }
+            _ => {
+                println!("[WARN] interrupt: unhandled RISC-V supervisor interrupt {code}");
+                unsafe {
+                    asm!("csrc sie, {source}", source = in(reg) 1usize << code, options(nostack))
+                };
+            }
+        }
         return;
     }
 

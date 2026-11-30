@@ -1,5 +1,6 @@
 pub mod interrupt;
 pub mod memory;
+pub mod platform_interrupts;
 pub mod uart;
 
 pub fn halt() -> ! {

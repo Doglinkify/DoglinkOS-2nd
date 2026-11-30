@@ -1,28 +1,100 @@
-use anyhow::Context;
+use anyhow::{Context, ensure};
+use argh::FromArgs;
 use builder::ImageBuilder;
 use ovmf_prebuilt::{Arch, FileType, Prebuilt, Source};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const DTB_IMAGE_PATH: &str = "virt.dtb";
+
+#[derive(FromArgs)]
+#[argh(description = "DoglinkOS-2nd RISC-V UEFI image builder")]
+struct Args {
+    #[argh(switch, short = 'b')]
+    #[argh(description = "boot the constructed image")]
+    boot: bool,
+
+    #[argh(option)]
+    #[argh(description = "device tree blob to package instead of dumping one from QEMU")]
+    dtb: Option<PathBuf>,
+}
+
 fn main() -> anyhow::Result<()> {
+    let args: Args = argh::from_env();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let kernel = Path::new(env!("CARGO_BIN_FILE_DOGLINKOS_2ND"));
     let image = workspace.join("DoglinkOS-2nd-riscv64.img");
+    let generated_dtb = workspace.join("DoglinkOS-2nd-riscv64.dtb");
+    let dtb = match args.dtb {
+        Some(path) => {
+            ensure!(
+                path.is_file(),
+                "DTB file does not exist: {}",
+                path.display()
+            );
+            path
+        }
+        None => dump_dtb(&generated_dtb)?,
+    };
 
     let files = BTreeMap::from([
         ("kernel", kernel.to_path_buf()),
+        (DTB_IMAGE_PATH, dtb),
         ("efi/boot/bootriscv64.efi", assets.join("BOOTRISCV64.EFI")),
         ("limine.conf", assets.join("limine.conf")),
     ]);
     ImageBuilder::build(files, &image).context("failed to create RV64 UEFI disk image")?;
     println!("Created RISC-V UEFI disk image at {}", image.display());
 
-    if std::env::args().any(|arg| arg == "--boot") {
+    if args.boot {
         boot(&image)?;
     }
     Ok(())
+}
+
+fn dump_dtb(output: &Path) -> anyhow::Result<PathBuf> {
+    let machine = format!("virt,dumpdtb={}", output.display());
+    let status = Command::new("qemu-system-riscv64")
+        .args([
+            "-machine",
+            machine.as_str(),
+            "-cpu",
+            "rv64,sstc=on",
+            "-m",
+            "512m",
+            "-smp",
+            "1",
+            "-net",
+            "none",
+            "-device",
+            "ramfb",
+            "-device",
+            "qemu-xhci",
+            "-device",
+            "usb-kbd",
+            "-device",
+            "virtio-tablet-pci",
+            "-device",
+            "virtio-mouse-pci",
+            "-display",
+            "none",
+            "-S",
+        ])
+        .status()
+        .context("failed to run QEMU to dump the RISC-V device tree")?;
+    ensure!(
+        status.success(),
+        "QEMU failed while dumping the RISC-V device tree: {status}"
+    );
+    ensure!(
+        output.is_file(),
+        "QEMU did not create device tree blob: {}",
+        output.display()
+    );
+    println!("Generated RISC-V device tree at {}", output.display());
+    Ok(output.to_path_buf())
 }
 
 fn boot(image: &Path) -> anyhow::Result<()> {
@@ -45,7 +117,7 @@ fn boot(image: &Path) -> anyhow::Result<()> {
             "-machine",
             "virt",
             "-cpu",
-            "rv64",
+            "rv64,sstc=on",
             "-m",
             "512m",
             "-smp",

@@ -1,4 +1,6 @@
 *.img
+*.dtb
+*.vars.fd
 target/
 
 .zed/

@@ -1,3 +1,4 @@
+use crate::arch::TICKS_PER_SECOND;
 use crate::mm::phys_to_virt;
 use crate::println;
 use crate::rtc::{perform_sleep as rtc_perform_sleep, prepare_sleep as rtc_prepare_sleep};
@@ -37,7 +38,7 @@ pub fn init() {
         lapic.set_timer_initial(0xffffffffu32);
         rtc_perform_sleep();
         lapic.disable_timer();
-        let count = (0xffffffffu32 - lapic.timer_current()) / 100;
+        let count = (0xffffffffu32 - lapic.timer_current()) / TICKS_PER_SECOND as u32;
         println!("[INFO] lapic: timer initial is {count}");
         lapic.enable_timer();
         lapic.set_timer_initial(count);

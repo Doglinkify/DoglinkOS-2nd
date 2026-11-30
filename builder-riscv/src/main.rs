@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const DTB_IMAGE_PATH: &str = "virt.dtb";
+const LIMINE_CONFIG: &str = "limine.conf";
+const LIMINE_NO_DTB_CONFIG: &str = "limine-no-dtb.conf";
 
 #[derive(FromArgs)]
 #[argh(description = "DoglinkOS-2nd RISC-V UEFI image builder")]
@@ -18,6 +20,10 @@ struct Args {
     #[argh(option)]
     #[argh(description = "device tree blob to package instead of dumping one from QEMU")]
     dtb: Option<PathBuf>,
+
+    #[argh(switch)]
+    #[argh(description = "disable QEMU ACPI and let Limine discover the firmware DTB")]
+    acpi_off: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -27,29 +33,42 @@ fn main() -> anyhow::Result<()> {
     let kernel = Path::new(env!("CARGO_BIN_FILE_DOGLINKOS_2ND"));
     let image = workspace.join("DoglinkOS-2nd-riscv64.img");
     let generated_dtb = workspace.join("DoglinkOS-2nd-riscv64.dtb");
-    let dtb = match args.dtb {
-        Some(path) => {
-            ensure!(
-                path.is_file(),
-                "DTB file does not exist: {}",
-                path.display()
-            );
-            path
-        }
-        None => dump_dtb(&generated_dtb)?,
-    };
+    ensure!(
+        !args.acpi_off || args.dtb.is_none(),
+        "--acpi-off cannot be combined with --dtb because the no-DTB Limine configuration does not load a DTB file"
+    );
 
-    let files = BTreeMap::from([
+    let mut files = BTreeMap::from([
         ("kernel", kernel.to_path_buf()),
-        (DTB_IMAGE_PATH, dtb),
         ("efi/boot/bootriscv64.efi", assets.join("BOOTRISCV64.EFI")),
-        ("limine.conf", assets.join("limine.conf")),
+        (
+            "limine.conf",
+            assets.join(if args.acpi_off {
+                LIMINE_NO_DTB_CONFIG
+            } else {
+                LIMINE_CONFIG
+            }),
+        ),
     ]);
+    if !args.acpi_off {
+        let dtb = match args.dtb {
+            Some(path) => {
+                ensure!(
+                    path.is_file(),
+                    "DTB file does not exist: {}",
+                    path.display()
+                );
+                path
+            }
+            None => dump_dtb(&generated_dtb)?,
+        };
+        files.insert(DTB_IMAGE_PATH, dtb);
+    }
     ImageBuilder::build(files, &image).context("failed to create RV64 UEFI disk image")?;
     println!("Created RISC-V UEFI disk image at {}", image.display());
 
     if args.boot {
-        boot(&image)?;
+        boot(&image, args.acpi_off)?;
     }
     Ok(())
 }
@@ -97,7 +116,7 @@ fn dump_dtb(output: &Path) -> anyhow::Result<PathBuf> {
     Ok(output.to_path_buf())
 }
 
-fn boot(image: &Path) -> anyhow::Result<()> {
+fn boot(image: &Path, acpi_off: bool) -> anyhow::Result<()> {
     let firmware = Prebuilt::fetch(Source::LATEST, "target/ovmf-riscv64")
         .context("failed to fetch RISC-V UEFI firmware")?;
     let code = firmware.get_file(Arch::Riscv64, FileType::Code);
@@ -112,10 +131,11 @@ fn boot(image: &Path) -> anyhow::Result<()> {
     );
     let vars_drive = format!("if=pflash,format=raw,unit=1,file={}", vars.display());
     let disk_drive = format!("if=none,format=raw,file={},id=disk0", image.display());
+    let machine = if acpi_off { "virt,acpi=off" } else { "virt" };
     let status = Command::new("qemu-system-riscv64")
         .args([
             "-machine",
-            "virt",
+            machine,
             "-cpu",
             "rv64,sstc=on",
             "-m",

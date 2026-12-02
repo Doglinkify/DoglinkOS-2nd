@@ -6,8 +6,7 @@ use DoglinkOS_2nd::arch::memory::init as init_mm;
 use DoglinkOS_2nd::arch::platform_interrupts::init as init_platform_interrupts;
 use DoglinkOS_2nd::console::init as init_console;
 use DoglinkOS_2nd::println;
-#[cfg(target_arch = "riscv64")]
-use limine::request::{BspHartidRequest, DtbRequest};
+
 use limine::{BaseRevision, RequestsEndMarker, RequestsStartMarker};
 
 #[cfg(target_arch = "x86_64")]
@@ -39,18 +38,6 @@ use core::arch::asm;
 #[unsafe(link_section = ".requests")]
 static BASE_REVISION: BaseRevision = BaseRevision::with_revision(2);
 
-// These requests live in the binary crate so the linker cannot omit them when
-// extracting the architecture support library from its rlib archive.
-#[cfg(target_arch = "riscv64")]
-#[used]
-#[unsafe(link_section = ".requests")]
-static DTB_REQUEST: DtbRequest = DtbRequest::new();
-
-#[cfg(target_arch = "riscv64")]
-#[used]
-#[unsafe(link_section = ".requests")]
-static BSP_HARTID_REQUEST: BspHartidRequest = BspHartidRequest::new();
-
 /// Define the start and end markers for Limine requests.
 #[used]
 #[unsafe(link_section = ".requests_start_marker")]
@@ -78,7 +65,7 @@ extern "C" fn kmain() -> ! {
     init_interrupt();
 
     #[cfg(target_arch = "riscv64")]
-    init_platform_interrupts(&DTB_REQUEST, &BSP_HARTID_REQUEST);
+    init_platform_interrupts();
 
     #[cfg(target_arch = "x86_64")]
     init_platform_interrupts();

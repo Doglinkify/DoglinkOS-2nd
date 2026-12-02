@@ -15,6 +15,14 @@ const PLIC_CONTEXT_STRIDE: usize = 0x1000;
 const PLIC_THRESHOLD: usize = 0;
 const PLIC_CLAIM_COMPLETE: usize = 4;
 
+#[used]
+#[unsafe(link_section = ".requests")]
+static DTB_REQUEST: DtbRequest = DtbRequest::new();
+
+#[used]
+#[unsafe(link_section = ".requests")]
+static BSP_HARTID_REQUEST: BspHartidRequest = BspHartidRequest::new();
+
 static PLIC_BASE: AtomicUsize = AtomicUsize::new(0);
 static PLIC_CONTEXT: AtomicUsize = AtomicUsize::new(0);
 static TIMER_INTERVAL: AtomicU64 = AtomicU64::new(0);
@@ -24,15 +32,15 @@ static TIMER_INTERVAL: AtomicU64 = AtomicU64::new(0);
 ///
 /// The trap vector and supervisor interrupt bits must already have been set by
 /// `arch::interrupt::init` before calling this function.
-pub fn init(dtb_request: &DtbRequest, bsp_hartid_request: &BspHartidRequest) {
-    let dtb = dtb_request
+pub fn init() {
+    let dtb = DTB_REQUEST
         .response()
         .expect("platform_interrupts: Limine did not provide a device tree")
         .dtb_ptr
         .cast::<u8>();
     let fdt = unsafe { Fdt::from_ptr(dtb) }
         .expect("platform_interrupts: Limine supplied an invalid device tree");
-    let hart_id = bsp_hartid_request
+    let hart_id = BSP_HARTID_REQUEST
         .response()
         .expect("platform_interrupts: Limine did not provide the BSP hart ID")
         .bsp_hartid as usize;

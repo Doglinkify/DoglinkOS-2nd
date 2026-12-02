@@ -5,9 +5,10 @@ use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use fdt::Fdt;
-use limine::request::{BspHartidRequest, DtbRequest};
+use limine::request::BspHartidRequest;
 
 const SUPERVISOR_EXTERNAL_INTERRUPT: u32 = 9;
+const PLIC_PRIORITY_BASE: usize = 0;
 const PLIC_ENABLE_BASE: usize = 0x2000;
 const PLIC_ENABLE_CONTEXT_STRIDE: usize = 0x80;
 const PLIC_CONTEXT_BASE: usize = 0x20_0000;
@@ -17,15 +18,14 @@ const PLIC_CLAIM_COMPLETE: usize = 4;
 
 #[used]
 #[unsafe(link_section = ".requests")]
-static DTB_REQUEST: DtbRequest = DtbRequest::new();
-
-#[used]
-#[unsafe(link_section = ".requests")]
 static BSP_HARTID_REQUEST: BspHartidRequest = BspHartidRequest::new();
 
 static PLIC_BASE: AtomicUsize = AtomicUsize::new(0);
 static PLIC_CONTEXT: AtomicUsize = AtomicUsize::new(0);
 static TIMER_INTERVAL: AtomicU64 = AtomicU64::new(0);
+const MAX_PLIC_SOURCES: usize = 1024;
+static HANDLERS: spin::Mutex<[Option<fn()>; MAX_PLIC_SOURCES]> =
+    spin::Mutex::new([None; MAX_PLIC_SOURCES]);
 
 /// Discover the PLIC and BSP's supervisor context from the Limine DTB, then
 /// configure the Sstc timer and PLIC for supervisor-mode interrupts.
@@ -33,13 +33,7 @@ static TIMER_INTERVAL: AtomicU64 = AtomicU64::new(0);
 /// The trap vector and supervisor interrupt bits must already have been set by
 /// `arch::interrupt::init` before calling this function.
 pub fn init() {
-    let dtb = DTB_REQUEST
-        .response()
-        .expect("platform_interrupts: Limine did not provide a device tree")
-        .dtb_ptr
-        .cast::<u8>();
-    let fdt = unsafe { Fdt::from_ptr(dtb) }
-        .expect("platform_interrupts: Limine supplied an invalid device tree");
+    let fdt = crate::arch::riscv64::dtb::get();
     let hart_id = BSP_HARTID_REQUEST
         .response()
         .expect("platform_interrupts: Limine did not provide the BSP hart ID")
@@ -82,10 +76,40 @@ pub fn handle_external_interrupt() {
     let claim = context_base(base, context) + PLIC_CLAIM_COMPLETE;
     let source = unsafe { read_volatile(claim as *const u32) };
     if source != 0 {
-        // Device drivers will dispatch their claimed source here. Completing an
-        // otherwise unhandled source prevents a level interrupt from wedging
-        // the supervisor external-interrupt line during early bring-up.
+        if let Some(handler) = HANDLERS
+            .lock()
+            .get(source as usize)
+            .and_then(|handler| *handler)
+        {
+            handler();
+        }
         unsafe { write_volatile(claim as *mut u32, source) };
+    }
+}
+
+/// Register a PLIC source after platform initialization.
+///
+/// The handler executes in supervisor external-interrupt context and therefore
+/// must not sleep or allocate.
+pub fn register_handler(source: u32, handler: fn()) {
+    assert!(
+        (source as usize) < MAX_PLIC_SOURCES,
+        "platform_interrupts: PLIC source out of range"
+    );
+    let base = PLIC_BASE.load(Ordering::Acquire);
+    assert_ne!(base, 0, "platform_interrupts: PLIC is not initialized");
+    HANDLERS.lock()[source as usize] = Some(handler);
+    unsafe {
+        write_volatile(
+            (base + PLIC_PRIORITY_BASE + source as usize * size_of::<u32>()) as *mut u32,
+            1,
+        );
+        let context = PLIC_CONTEXT.load(Ordering::Acquire);
+        let enable = base + PLIC_ENABLE_BASE + context * PLIC_ENABLE_CONTEXT_STRIDE;
+        let word = source as usize / 32;
+        let bit = source as usize % 32;
+        let address = (enable + word * size_of::<u32>()) as *mut u32;
+        write_volatile(address, read_volatile(address) | (1 << bit));
     }
 }
 

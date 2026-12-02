@@ -88,7 +88,7 @@ pub extern "x86-interrupt" fn handler3(_: InterruptStackFrame) {
 }
 
 pub extern "x86-interrupt" fn handler4(_: InterruptStackFrame) {
-    crate::inputdev::interrupt_handler();
+    super::inputdev::interrupt_handler();
     crate::apic::local::eoi();
 }
 

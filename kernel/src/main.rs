@@ -15,7 +15,6 @@ use DoglinkOS_2nd::blockdev::ahci::init as init_ahci;
 use DoglinkOS_2nd::blockdev::nvme::init as init_nvme;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::cpu::show_cpu_info;
-#[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::inputdev::init as init_inputdev;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::mm::dma::test as test_dma;
@@ -70,6 +69,8 @@ extern "C" fn kmain() -> ! {
     #[cfg(target_arch = "x86_64")]
     init_platform_interrupts();
 
+    init_inputdev();
+
     #[cfg(target_arch = "riscv64")]
     DoglinkOS_2nd::arch::interrupt::enable();
 
@@ -85,7 +86,6 @@ extern "C" fn kmain() -> ! {
 
 #[cfg(target_arch = "x86_64")]
 fn x86_64_main() -> ! {
-    init_inputdev();
     DoglinkOS_2nd::inputdev::test();
     init_ahci();
     init_nvme();

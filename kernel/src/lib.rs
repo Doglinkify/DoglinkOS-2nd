@@ -25,7 +25,6 @@ pub mod cmdline;
 pub mod console;
 #[cfg(target_arch = "x86_64")]
 pub mod cpu;
-#[cfg(target_arch = "x86_64")]
 pub mod inputdev;
 #[cfg(target_arch = "x86_64")]
 pub mod net;

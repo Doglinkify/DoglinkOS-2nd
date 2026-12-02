@@ -62,13 +62,7 @@ extern "C" fn kmain() -> ! {
     );
 
     init_interrupt();
-
-    #[cfg(target_arch = "riscv64")]
     init_platform_interrupts();
-
-    #[cfg(target_arch = "x86_64")]
-    init_platform_interrupts();
-
     init_inputdev();
 
     #[cfg(target_arch = "riscv64")]

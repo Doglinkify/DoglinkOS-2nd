@@ -1,4 +1,5 @@
 mod dtb;
+pub mod fpu;
 pub mod inputdev;
 pub mod interrupt;
 pub mod memory;

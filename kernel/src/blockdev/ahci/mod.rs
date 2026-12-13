@@ -1,13 +1,6 @@
 use alloc::{sync::Arc, vec::Vec};
 use identify::IdentifyData;
 use spin::{Lazy, Mutex};
-use x86_64::{
-    VirtAddr,
-    registers::control::Cr3,
-    structures::paging::{Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, Size4KiB},
-};
-
-use crate::mm::phys_to_virt;
 
 pub mod cmd;
 pub mod driver;
@@ -71,6 +64,7 @@ impl fatfs::Seek for AhciBlockDevice {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 impl crate::vfs::VfsFile for AhciBlockDevice {
     fn size(&mut self) -> usize {
         self.identify.block_count as usize * 512
@@ -122,30 +116,8 @@ pub static AHCI: Lazy<AhciManager> = Lazy::new(|| {
 
     crate::pcie::enumrate::doit(|_, _, _, device| {
         if device.class_code == 1 && device.subclass == 6 {
-            let virtual_address = phys_to_virt((device.bar[5] & 0xfffffff0u32) as u64);
-            unsafe {
-                let mut pgt = OffsetPageTable::new(
-                    &mut *(phys_to_virt(Cr3::read().0.start_address().as_u64()) as *mut PageTable),
-                    VirtAddr::new(crate::mm::phys_to_virt(0)),
-                );
-                let _ = pgt
-                    .update_flags(
-                        Page::<Size4KiB>::containing_address(VirtAddr::new(virtual_address)),
-                        PageTableFlags::WRITABLE
-                            | PageTableFlags::PRESENT
-                            | PageTableFlags::NO_CACHE,
-                    )
-                    .map(|u| u.flush());
-                let _ = pgt
-                    .update_flags(
-                        Page::<Size4KiB>::containing_address(VirtAddr::new(virtual_address + 4096)),
-                        PageTableFlags::WRITABLE
-                            | PageTableFlags::PRESENT
-                            | PageTableFlags::NO_CACHE,
-                    )
-                    .map(|u| u.flush());
-            }
-            for ahci_device in Ahci::new(VirtAddr::new(virtual_address)) {
+            let physical_address = (device.bar[5] & 0xfffffff0u32) as u64;
+            for ahci_device in Ahci::new(physical_address) {
                 connections.push(Arc::new(Mutex::new(ahci_device)));
             }
         }

@@ -1,8 +1,6 @@
+use crate::mm::{frame_alloc::dealloc_physical_page, phys_to_virt};
 use alloc::vec::Vec;
 use bit_field::BitField;
-use x86_64::VirtAddr;
-
-use crate::mm::page_alloc::dealloc_physical_page;
 
 use super::cmd::{CommandHeader, CommandTable, FisRegH2D};
 use super::hba::{HbaMemory, HbaPort};
@@ -25,8 +23,9 @@ pub struct Ahci {
 unsafe impl Send for Ahci {}
 
 impl Ahci {
-    pub fn new(address: VirtAddr) -> Vec<Self> {
-        let hba_memory = unsafe { &*address.as_mut_ptr::<HbaMemory>() };
+    pub fn new(physical_address: u64) -> Vec<Self> {
+        let address = phys_to_virt(physical_address);
+        let hba_memory = unsafe { &*(address as *const HbaMemory) };
 
         hba_memory.enable_ahci();
         hba_memory.disable_interrupt();

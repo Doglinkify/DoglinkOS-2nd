@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+use DoglinkOS_2nd::arch::fpu::init as init_fpu;
 use DoglinkOS_2nd::arch::interrupt::init as init_interrupt;
 use DoglinkOS_2nd::arch::memory::init as init_mm;
 use DoglinkOS_2nd::arch::platform_interrupts::init as init_platform_interrupts;
@@ -9,7 +10,6 @@ use DoglinkOS_2nd::println;
 
 use limine::{BaseRevision, RequestsEndMarker, RequestsStartMarker};
 
-#[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::blockdev::ahci::init as init_ahci;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::blockdev::nvme::init as init_nvme;
@@ -24,7 +24,7 @@ use DoglinkOS_2nd::mm::page_alloc::test as test_page_alloc;
 use DoglinkOS_2nd::net::init as init_net;
 use DoglinkOS_2nd::pcie::enumrate::{doit, test as test_pcie};
 #[cfg(target_arch = "x86_64")]
-use DoglinkOS_2nd::task::{init as init_task, init_sse};
+use DoglinkOS_2nd::task::init as init_task;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::vfs::init as init_vfs;
 #[cfg(target_arch = "x86_64")]
@@ -50,6 +50,7 @@ extern "C" fn kmain() -> ! {
     assert!(BASE_REVISION.is_supported());
 
     init_mm();
+    init_fpu();
     init_console();
     println!(
         r"  ____                   _   _           _       ___    ____            ____                _
@@ -65,6 +66,7 @@ extern "C" fn kmain() -> ! {
     init_inputdev();
     show_pcie_info();
     test_pcie();
+    init_ahci();
 
     #[cfg(target_arch = "riscv64")]
     DoglinkOS_2nd::arch::interrupt::enable();
@@ -82,7 +84,6 @@ extern "C" fn kmain() -> ! {
 #[cfg(target_arch = "x86_64")]
 fn x86_64_main() -> ! {
     DoglinkOS_2nd::inputdev::test();
-    init_ahci();
     init_nvme();
     show_cpu_info();
     test_page_alloc();
@@ -91,7 +92,6 @@ fn x86_64_main() -> ! {
     init_xhci();
     init_net();
     init_vfs();
-    init_sse();
     init_task();
 
     let fork_result: u64;

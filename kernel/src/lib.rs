@@ -13,13 +13,12 @@ pub mod arch;
 pub mod mm;
 pub mod panic;
 
-// The existing kernel implementation is the x86_64/PC backend. Keep it out
-// of the RV64 bring-up build until its architecture boundaries are extracted.
+// Platform-specific subsystems remain behind their architecture boundary;
+// AHCI is exposed by blockdev on every architecture with PCI/MMIO support.
 #[cfg(target_arch = "x86_64")]
 pub mod acpi;
 #[cfg(target_arch = "x86_64")]
 pub mod apic;
-#[cfg(target_arch = "x86_64")]
 pub mod blockdev;
 pub mod cmdline;
 pub mod console;

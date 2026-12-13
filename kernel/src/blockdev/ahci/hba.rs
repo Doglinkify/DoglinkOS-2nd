@@ -1,15 +1,10 @@
 use bit_field::BitField;
 use core::slice;
 use vcell::VolatileCell as Volatile;
-use x86_64::VirtAddr;
-use x86_64::registers::control::Cr3;
-use x86_64::structures::paging::{
-    Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, Size4KiB,
-};
 
 use super::cmd::{CommandHeader, CommandTable, FisRegH2D};
 use super::driver::Ahci;
-use crate::mm::{page_alloc::alloc_physical_page, phys_to_virt};
+use crate::mm::{frame_alloc::alloc_physical_page, phys_to_virt};
 
 const BLOCK_SIZE: usize = 512;
 const SATA_SIG_ATAPI: u32 = 0xEB140101;
@@ -94,9 +89,7 @@ impl HbaPort {
         let sata_control = &self.sata_control;
         sata_control.set((sata_control.get() & !0xf) | 1);
         for _ in 0..1000000 {
-            unsafe {
-                core::arch::asm!("pause");
-            }
+            core::hint::spin_loop();
         }
         sata_control.set(sata_control.get() & !0xf);
     }
@@ -126,37 +119,6 @@ impl HbaPort {
         let data_va = phys_to_virt(data_pa);
         let fis_pa = alloc_physical_page().unwrap();
         let fis_va = phys_to_virt(fis_pa);
-
-        unsafe {
-            let mut pgt = OffsetPageTable::new(
-                &mut *(phys_to_virt(Cr3::read().0.start_address().as_u64()) as *mut PageTable),
-                VirtAddr::new(crate::mm::phys_to_virt(0)),
-            );
-            let _ = pgt
-                .update_flags(
-                    Page::<Size4KiB>::containing_address(VirtAddr::new(cmd_list_va)),
-                    PageTableFlags::WRITABLE | PageTableFlags::PRESENT | PageTableFlags::NO_CACHE,
-                )
-                .map(|u| u.flush());
-            let _ = pgt
-                .update_flags(
-                    Page::<Size4KiB>::containing_address(VirtAddr::new(cmd_table_va)),
-                    PageTableFlags::WRITABLE | PageTableFlags::PRESENT | PageTableFlags::NO_CACHE,
-                )
-                .map(|u| u.flush());
-            let _ = pgt
-                .update_flags(
-                    Page::<Size4KiB>::containing_address(VirtAddr::new(fis_va)),
-                    PageTableFlags::WRITABLE | PageTableFlags::PRESENT | PageTableFlags::NO_CACHE,
-                )
-                .map(|u| u.flush());
-            let _ = pgt
-                .update_flags(
-                    Page::<Size4KiB>::containing_address(VirtAddr::new(data_va)),
-                    PageTableFlags::WRITABLE | PageTableFlags::PRESENT | PageTableFlags::NO_CACHE,
-                )
-                .map(|u| u.flush());
-        }
 
         self.command_list_base_address.set(cmd_list_pa);
         self.fis_base_address.set(fis_pa);

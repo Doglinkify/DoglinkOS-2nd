@@ -24,6 +24,10 @@ struct Args {
     #[argh(switch)]
     #[argh(description = "disable QEMU ACPI and let Limine discover the firmware DTB")]
     acpi_off: bool,
+
+    #[argh(switch)]
+    #[argh(description = "use an AHCI storage controller instead of virtio-blk")]
+    ahci: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -38,17 +42,21 @@ fn main() -> anyhow::Result<()> {
         "--acpi-off cannot be combined with --dtb because the no-DTB Limine configuration does not load a DTB file"
     );
 
+    let limine_config = assets.join(if args.acpi_off {
+        LIMINE_NO_DTB_CONFIG
+    } else {
+        LIMINE_CONFIG
+    });
+    println!(
+        "Building RISC-V UEFI disk image for kernel at {:#?}",
+        kernel
+    );
+    println!("Using Limine configuration at {:#?}", limine_config);
+
     let mut files = BTreeMap::from([
         ("kernel", kernel.to_path_buf()),
         ("efi/boot/bootriscv64.efi", assets.join("BOOTRISCV64.EFI")),
-        (
-            "limine.conf",
-            assets.join(if args.acpi_off {
-                LIMINE_NO_DTB_CONFIG
-            } else {
-                LIMINE_CONFIG
-            }),
-        ),
+        ("limine.conf", limine_config),
     ]);
     if !args.acpi_off {
         let dtb = match args.dtb {
@@ -62,13 +70,14 @@ fn main() -> anyhow::Result<()> {
             }
             None => dump_dtb(&generated_dtb)?,
         };
+        println!("Using device tree blob at {:#?}", dtb);
         files.insert(DTB_IMAGE_PATH, dtb);
     }
     ImageBuilder::build(files, &image).context("failed to create RV64 UEFI disk image")?;
     println!("Created RISC-V UEFI disk image at {}", image.display());
 
     if args.boot {
-        boot(&image, args.acpi_off)?;
+        boot(&image, args.acpi_off, args.ahci)?;
     }
     Ok(())
 }
@@ -112,7 +121,7 @@ fn dump_dtb(output: &Path) -> anyhow::Result<PathBuf> {
     Ok(output.to_path_buf())
 }
 
-fn boot(image: &Path, acpi_off: bool) -> anyhow::Result<()> {
+fn boot(image: &Path, acpi_off: bool, ahci: bool) -> anyhow::Result<()> {
     let firmware = Prebuilt::fetch(Source::LATEST, "target/ovmf-riscv64")
         .context("failed to fetch RISC-V UEFI firmware")?;
     let code = firmware.get_file(Arch::Riscv64, FileType::Code);
@@ -128,34 +137,44 @@ fn boot(image: &Path, acpi_off: bool) -> anyhow::Result<()> {
     let vars_drive = format!("if=pflash,format=raw,unit=1,file={}", vars.display());
     let disk_drive = format!("if=none,format=raw,file={},id=disk0", image.display());
     let machine = if acpi_off { "virt,acpi=off" } else { "virt" };
-    let status = Command::new("qemu-system-riscv64")
-        .args([
-            "-machine",
-            machine,
-            "-cpu",
-            "rv64,sstc=on",
-            "-m",
-            "512m",
-            "-smp",
-            "1",
-            "-net",
-            "none",
-            "-global",
-            "virtio-mmio.force-legacy=false",
+    let mut qemu = Command::new("qemu-system-riscv64");
+    qemu.args([
+        "-machine",
+        machine,
+        "-cpu",
+        "rv64,sstc=on",
+        "-m",
+        "512m",
+        "-smp",
+        "1",
+        "-net",
+        "none",
+        "-global",
+        "virtio-mmio.force-legacy=false",
+        "-device",
+        "ramfb",
+        "-device",
+        "virtio-keyboard-device",
+        "-serial",
+        "mon:stdio",
+        "-drive",
+    ])
+    .arg(code_drive)
+    .args(["-drive"])
+    .arg(vars_drive)
+    .args(["-drive"])
+    .arg(disk_drive);
+    if ahci {
+        qemu.args([
             "-device",
-            "ramfb",
+            "ahci,id=ahci",
             "-device",
-            "virtio-keyboard-device",
-            "-serial",
-            "mon:stdio",
-            "-drive",
-        ])
-        .arg(code_drive)
-        .args(["-drive"])
-        .arg(vars_drive)
-        .args(["-drive"])
-        .arg(disk_drive)
-        .args(["-device", "virtio-blk-device,drive=disk0"])
+            "ide-hd,drive=disk0,bus=ahci.0",
+        ]);
+    } else {
+        qemu.args(["-device", "virtio-blk-device,drive=disk0"]);
+    }
+    let status = qemu
         .status()
         .context("failed to launch qemu-system-riscv64")?;
 

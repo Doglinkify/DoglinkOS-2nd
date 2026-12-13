@@ -1,4 +1,4 @@
-use crate::mm::page_alloc::alloc_physical_page;
+use crate::mm::frame_alloc::alloc_physical_page;
 use crate::mm::phys_to_virt;
 use crate::task::ipc::{self, IpcHandle};
 use alloc::borrow::ToOwned;
@@ -163,7 +163,7 @@ impl Process<'_> {
             if level == 1 || entry.flags().contains(PageTableFlags::HUGE_PAGE) {
                 let mut flags = entry.flags();
                 if is_user_page {
-                    crate::mm::page_alloc::page_incref(entry.addr().as_u64());
+                    crate::mm::frame_alloc::page_incref(entry.addr().as_u64());
                     if copying_process {
                         flags.remove(PageTableFlags::WRITABLE);
                         entry.set_flags(flags);
@@ -225,7 +225,7 @@ impl Process<'_> {
         let target_table = self.page_table.level_4_table_mut();
         Self::r_free(target_table, 4, user_only, false);
         if !user_only {
-            crate::mm::page_alloc::dealloc_physical_page(
+            crate::mm::frame_alloc::dealloc_physical_page(
                 target_table as *const _ as u64 - phys_to_virt(0),
             );
         }
@@ -248,10 +248,10 @@ impl Process<'_> {
                     let addr = entry.addr().as_u64();
                     entry.set_unused();
                     if is_user_page {
-                        crate::mm::page_alloc::page_decref(addr);
-                        if crate::mm::page_alloc::page_getref(addr) == 0 {
+                        crate::mm::frame_alloc::page_decref(addr);
+                        if crate::mm::frame_alloc::page_getref(addr) == 0 {
                             //crate::println!("[DEBUG] will call dealloc_physical_page on 0x{:x}", addr);
-                            crate::mm::page_alloc::dealloc_physical_page(addr);
+                            crate::mm::frame_alloc::dealloc_physical_page(addr);
                         }
                     }
                 }
@@ -263,7 +263,7 @@ impl Process<'_> {
                 let new_target = unsafe { &mut *(phys_to_virt(new_pa) as *mut PageTable) };
                 Self::r_free(new_target, level - 1, user_only, target_is_user_page);
                 entry.set_unused(); // fuck. i forgot this before
-                crate::mm::page_alloc::dealloc_physical_page(new_pa);
+                crate::mm::frame_alloc::dealloc_physical_page(new_pa);
             }
             // fuck. the above set_unused() line was written here
         }
@@ -334,10 +334,10 @@ pub fn do_exec(args: &mut ProcessContext) {
                                 )
                                 .map(|r| {
                                     r.flush();
-                                    crate::mm::page_alloc::page_incref(allocated_pa);
+                                    crate::mm::frame_alloc::page_incref(allocated_pa);
                                 })
                                 .map_err(|_| {
-                                    crate::mm::page_alloc::dealloc_physical_page(allocated_pa);
+                                    crate::mm::frame_alloc::dealloc_physical_page(allocated_pa);
                                 });
                         }
                     }

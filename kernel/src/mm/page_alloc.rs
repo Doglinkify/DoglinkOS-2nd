@@ -1,6 +1,7 @@
 //! x86_64 paging adapters over the architecture-neutral frame allocator.
 
 use crate::mm::frame_alloc;
+use crate::mm::frame_alloc::PAGE_SIZE;
 use crate::mm::phys_to_virt;
 use x86_64::addr::PhysAddr;
 use x86_64::registers::control::Cr2;
@@ -9,17 +10,6 @@ use x86_64::structures::paging::page::Page;
 use x86_64::structures::paging::{
     FrameAllocator, FrameDeallocator, Mapper, PageTableFlags, PhysFrame, Size4KiB,
 };
-
-pub use crate::mm::frame_alloc::{
-    PAGE_SIZE, alloc_physical_page, dealloc_physical_page, find_aligned_continuous_mem,
-    find_continuous_mem, page_decref, page_getref, page_incref, test,
-};
-
-pub fn dealloc_continuous_mem(address: u64, count: usize) {
-    for page in 0..count {
-        frame_alloc::dealloc_physical_page(address + (page * PAGE_SIZE) as u64);
-    }
-}
 
 pub struct DLOSFrameAllocator;
 

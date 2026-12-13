@@ -130,6 +130,12 @@ pub fn find_continuous_mem(count: usize) -> Option<u64> {
     find_aligned_continuous_mem(count, PAGE_SIZE)
 }
 
+pub fn dealloc_continuous_mem(address: u64, count: usize) {
+    for page in 0..count {
+        dealloc_physical_page(address + (page * PAGE_SIZE) as u64);
+    }
+}
+
 pub fn find_aligned_continuous_mem(count: usize, alignment: usize) -> Option<u64> {
     if count == 0
         || !alignment.is_power_of_two()

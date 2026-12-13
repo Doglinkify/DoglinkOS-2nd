@@ -19,7 +19,7 @@ use DoglinkOS_2nd::inputdev::init as init_inputdev;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::mm::dma::test as test_dma;
 #[cfg(target_arch = "x86_64")]
-use DoglinkOS_2nd::mm::page_alloc::test as test_page_alloc;
+use DoglinkOS_2nd::mm::frame_alloc::test as test_page_alloc;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::net::init as init_net;
 use DoglinkOS_2nd::pcie::enumrate::{doit, test as test_pcie};

@@ -13,9 +13,8 @@ use x86_64::structures::paging::{
 };
 use x86_64::{PhysAddr, VirtAddr};
 
-use crate::mm::page_alloc::{
-    DLOSFrameAllocator, PAGE_SIZE, dealloc_continuous_mem, find_aligned_continuous_mem,
-};
+use crate::mm::frame_alloc::{PAGE_SIZE, dealloc_continuous_mem, find_aligned_continuous_mem};
+use crate::mm::page_alloc::DLOSFrameAllocator;
 use crate::mm::phys_to_virt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

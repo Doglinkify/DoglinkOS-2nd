@@ -2,7 +2,7 @@ use alloc::{borrow::ToOwned, boxed::Box, collections::vec_deque::VecDeque, vec::
 use x86_64::instructions::port::{PortReadOnly, PortWriteOnly};
 
 use crate::{
-    mm::{dma::DmaBuffer, page_alloc::PAGE_SIZE},
+    mm::{dma::DmaBuffer, frame_alloc::PAGE_SIZE},
     net::Nic,
     pcie::enumrate::PCIConfigSpace,
     println,

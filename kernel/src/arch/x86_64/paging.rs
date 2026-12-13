@@ -11,18 +11,18 @@ use x86_64::structures::paging::{
     FrameAllocator, FrameDeallocator, Mapper, PageTableFlags, PhysFrame, Size4KiB,
 };
 
-pub struct DLOSFrameAllocator;
+pub struct X86FrameAllocator;
 
-unsafe impl FrameAllocator<Size4KiB> for DLOSFrameAllocator {
+unsafe impl FrameAllocator<Size4KiB> for X86FrameAllocator {
     fn allocate_frame(&mut self) -> Option<PhysFrame<Size4KiB>> {
         frame_alloc::alloc_physical_page()
             .and_then(|address| PhysFrame::from_start_address(PhysAddr::new(address)).ok())
     }
 }
 
-pub struct DLOSFrameDeallocator;
+pub struct X86FrameDeallocator;
 
-impl FrameDeallocator<Size4KiB> for DLOSFrameDeallocator {
+impl FrameDeallocator<Size4KiB> for X86FrameDeallocator {
     unsafe fn deallocate_frame(&mut self, frame: PhysFrame<Size4KiB>) {
         frame_alloc::dealloc_physical_page(frame.start_address().as_u64());
     }
@@ -50,7 +50,7 @@ pub fn do_user_page_fault(ip: x86_64::VirtAddr, code: PageFaultErrorCode) {
                 PageTableFlags::PRESENT
                     | PageTableFlags::WRITABLE
                     | PageTableFlags::USER_ACCESSIBLE,
-                &mut DLOSFrameAllocator,
+                &mut X86FrameAllocator,
             )
             .unwrap()
             .flush();
@@ -103,7 +103,7 @@ fn resolve_current_user_cow_fault() {
                 page,
                 PhysFrame::from_start_address(PhysAddr::new(new_page_pa)).unwrap(),
                 writable_user_flags,
-                &mut DLOSFrameAllocator,
+                &mut X86FrameAllocator,
             )
             .unwrap()
             .flush();

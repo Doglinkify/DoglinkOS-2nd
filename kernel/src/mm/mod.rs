@@ -3,10 +3,6 @@ pub mod frame_alloc;
 
 #[cfg(target_arch = "x86_64")]
 pub mod dma;
-#[cfg(target_arch = "x86_64")]
-pub mod page_alloc;
-#[cfg(target_arch = "x86_64")]
-pub mod paging;
 
 use core::sync::atomic::{AtomicU64, Ordering};
 

@@ -12,8 +12,8 @@ use x86_64::structures::paging::{
 };
 use x86_64::{PhysAddr, VirtAddr};
 
+use crate::arch::x86_64::paging::X86FrameAllocator;
 use crate::mm::frame_alloc::{dealloc_physical_page, find_continuous_mem};
-use crate::mm::page_alloc::DLOSFrameAllocator;
 use crate::mm::phys_to_virt;
 use crate::pcie::enumrate::doit;
 
@@ -207,7 +207,7 @@ pub static NVME: Lazy<NvmeManager> = Lazy::new(|| {
                             PageTableFlags::WRITABLE
                                 | PageTableFlags::PRESENT
                                 | PageTableFlags::NO_CACHE,
-                            &mut DLOSFrameAllocator,
+                            &mut X86FrameAllocator,
                         )
                         .map(|f| f.flush());
                 }

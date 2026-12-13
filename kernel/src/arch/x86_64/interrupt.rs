@@ -1,10 +1,10 @@
 use crate::println;
 use core::arch::naked_asm;
 use spin::Lazy;
-use x86_64::PrivilegeLevel;
 use x86_64::structures::idt::InterruptDescriptorTable;
 use x86_64::structures::idt::InterruptStackFrame;
 use x86_64::structures::idt::PageFaultErrorCode;
+use x86_64::PrivilegeLevel;
 
 pub static IDT: Lazy<InterruptDescriptorTable> = Lazy::new(|| {
     let mut temp = InterruptDescriptorTable::new();
@@ -100,12 +100,8 @@ pub extern "x86-interrupt" fn xhci_handler(_: InterruptStackFrame) {
 #[allow(clippy::empty_loop)]
 pub extern "x86-interrupt" fn handler5(f: InterruptStackFrame, code: PageFaultErrorCode) {
     match f.code_segment.rpl() {
-        PrivilegeLevel::Ring0 => {
-            crate::mm::page_alloc::do_kernel_page_fault(f.instruction_pointer, code)
-        }
-        PrivilegeLevel::Ring3 => {
-            crate::mm::page_alloc::do_user_page_fault(f.instruction_pointer, code)
-        }
+        PrivilegeLevel::Ring0 => super::paging::do_kernel_page_fault(f.instruction_pointer, code),
+        PrivilegeLevel::Ring3 => super::paging::do_user_page_fault(f.instruction_pointer, code),
         _ => unreachable!(), // Ring1 and Ring2 is unused in this kernel
     }
 }

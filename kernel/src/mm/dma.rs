@@ -8,13 +8,13 @@ use core::ptr::NonNull;
 
 use x86_64::registers::control::Cr3;
 use x86_64::structures::paging::{
-    Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size2MiB, Size4KiB,
-    mapper::FlagUpdateError,
+    mapper::FlagUpdateError, Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame,
+    Size2MiB, Size4KiB,
 };
 use x86_64::{PhysAddr, VirtAddr};
 
-use crate::mm::frame_alloc::{PAGE_SIZE, dealloc_continuous_mem, find_aligned_continuous_mem};
-use crate::mm::page_alloc::DLOSFrameAllocator;
+use crate::arch::x86_64::paging::X86FrameAllocator;
+use crate::mm::frame_alloc::{dealloc_continuous_mem, find_aligned_continuous_mem, PAGE_SIZE};
 use crate::mm::phys_to_virt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -171,7 +171,7 @@ impl MmioMapping {
                                 page,
                                 PhysFrame::containing_address(PhysAddr::new(physical_address)),
                                 flags,
-                                &mut DLOSFrameAllocator,
+                                &mut X86FrameAllocator,
                             )
                             .map_err(|_| MmioError::MappingMissing)?
                             .flush();

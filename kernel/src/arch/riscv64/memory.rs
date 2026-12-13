@@ -4,6 +4,75 @@ pub fn init() {
     heap_test();
 }
 
+/// Translate an address through the active RISC-V page table.
+///
+/// Sv39, Sv48, and Sv57 use the same 512-entry page-table format, differing
+/// only in the number of levels encoded by `satp`.
+pub fn virt_to_phys(address: u64) -> Option<u64> {
+    if let Some(physical) = crate::mm::hhdm_virt_to_phys(address) {
+        return Some(physical);
+    }
+
+    let satp = read_satp();
+    let levels = match satp >> 60 {
+        8 => 3,  // Sv39
+        9 => 4,  // Sv48
+        10 => 5, // Sv57
+        _ => return None,
+    };
+    let virtual_bits = 12 + levels * 9;
+    if !is_canonical(address, virtual_bits) {
+        return None;
+    }
+
+    let mut table = (satp & ((1 << 44) - 1)) << 12;
+    for level in (0..levels).rev() {
+        let index = (address >> (12 + level * 9)) & 0x1ff;
+        let entry = unsafe {
+            core::ptr::read_volatile(
+                (crate::mm::phys_to_virt(table) + index * core::mem::size_of::<u64>() as u64)
+                    as *const u64,
+            )
+        };
+        let valid = entry & 1 != 0;
+        let readable = entry & (1 << 1) != 0;
+        let writable = entry & (1 << 2) != 0;
+        let executable = entry & (1 << 3) != 0;
+        if !valid || (writable && !readable) {
+            return None;
+        }
+
+        let physical_page = (entry >> 10) << 12;
+        if readable || executable {
+            let page_shift = 12 + level * 9;
+            if level > 0 && (physical_page & ((1_u64 << page_shift) - 1)) != 0 {
+                return None;
+            }
+            return physical_page.checked_add(address & ((1_u64 << page_shift) - 1));
+        }
+        table = physical_page;
+    }
+    None
+}
+
+fn is_canonical(address: u64, virtual_bits: u32) -> bool {
+    let sign_bit = 1_u64 << (virtual_bits - 1);
+    let upper_mask = !((1_u64 << virtual_bits) - 1);
+    if address & sign_bit == 0 {
+        address & upper_mask == 0
+    } else {
+        address & upper_mask == upper_mask
+    }
+}
+
+fn read_satp() -> u64 {
+    let satp: u64;
+    unsafe {
+        core::arch::asm!("csrr {satp}, satp", satp = out(reg) satp, options(nomem, nostack));
+    }
+    satp
+}
+
 fn heap_test() {
     use alloc::alloc::{alloc, dealloc};
     use core::alloc::Layout;

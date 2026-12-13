@@ -23,8 +23,9 @@ static MEMMAP_REQUEST: MemmapRequest = MemmapRequest::new();
 pub static ALLOCATOR_STATE: Lazy<Mutex<Option<PageMan>>> = Lazy::new(|| Mutex::new(None));
 
 /// Initialise the bitmap in a Limine-usable HHDM page and return the HHDM
-/// offset.  This must run exactly once before allocations are attempted.
-pub fn init() -> u64 {
+/// offset together with the exclusive upper bound of the physical map. This
+/// must run exactly once before allocations are attempted.
+pub fn init() -> (u64, u64) {
     let hhdm = HHDM_REQUEST
         .response()
         .expect("mm: Limine did not provide an HHDM response");
@@ -90,7 +91,7 @@ pub fn init() -> u64 {
     //     "[DEBUG] mm: managing {total_pages} page indices; bitmap at 0x{bitmap_address:x}, {} KiB",
     //     bitmap_size.2.div_ceil(1024)
     // );
-    hhdm.offset
+    (hhdm.offset, max_address)
 }
 
 pub fn alloc_physical_page() -> Option<u64> {

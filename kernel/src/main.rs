@@ -22,7 +22,6 @@ use DoglinkOS_2nd::mm::dma::test as test_dma;
 use DoglinkOS_2nd::mm::page_alloc::test as test_page_alloc;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::net::init as init_net;
-#[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::pcie::enumrate::{doit, test as test_pcie};
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::task::{init as init_task, init_sse};
@@ -64,6 +63,8 @@ extern "C" fn kmain() -> ! {
     init_interrupt();
     init_platform_interrupts();
     init_inputdev();
+    show_pcie_info();
+    test_pcie();
 
     #[cfg(target_arch = "riscv64")]
     DoglinkOS_2nd::arch::interrupt::enable();
@@ -84,8 +85,6 @@ fn x86_64_main() -> ! {
     init_ahci();
     init_nvme();
     show_cpu_info();
-    show_pcie_info();
-    test_pcie();
     test_page_alloc();
     test_dma();
     test_xhci();
@@ -128,7 +127,6 @@ fn x86_64_main() -> ! {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 fn show_pcie_info() {
     doit(|bus, device, function, config| {
         let vendor_id = config.vendor_id;

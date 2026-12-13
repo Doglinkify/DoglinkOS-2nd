@@ -2,6 +2,7 @@ mod dtb;
 pub mod inputdev;
 pub mod interrupt;
 pub mod memory;
+pub mod pci;
 pub mod platform_interrupts;
 pub mod uart;
 

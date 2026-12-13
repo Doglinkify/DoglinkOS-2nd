@@ -1,4 +1,11 @@
-use crate::{acpi::PCI_CONFIG_REGIONS, mm::phys_to_virt};
+use crate::{arch::pci, mm::phys_to_virt};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConfigRegion {
+    pub physical_address: u64,
+    pub bus_start: u8,
+    pub bus_end: u8,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Bdf {
@@ -200,12 +207,11 @@ pub fn doit<F>(mut hook: F)
 where
     F: FnMut(u8, u8, u8, &PCIConfigSpace),
 {
-    for region in PCI_CONFIG_REGIONS.iter() {
-        // crate::println!("[DEBUG] pcie: found config region, segment_group = {}, bus_range = {:?}, physical_address = 0x{:x}", region.segment_group, region.bus_range, region.physical_address);
-        for bus in region.bus_range.clone() {
+    for region in pci::config_regions() {
+        for bus in region.bus_start..=region.bus_end {
             for device in 0..32 {
-                let base = phys_to_virt(region.physical_address as u64)
-                    + (((bus - *region.bus_range.start()) as u64) << 20);
+                let base = phys_to_virt(region.physical_address)
+                    + (((bus - region.bus_start) as u64) << 20);
                 let bdf = Bdf::new(bus, device, 0).unwrap();
                 if check_at(base, bdf, &mut hook) {
                     for function in 1..8 {

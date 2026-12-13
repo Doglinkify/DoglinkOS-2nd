@@ -28,7 +28,6 @@ pub mod cpu;
 pub mod inputdev;
 #[cfg(target_arch = "x86_64")]
 pub mod net;
-#[cfg(target_arch = "x86_64")]
 pub mod pcie;
 #[cfg(target_arch = "x86_64")]
 pub mod power;

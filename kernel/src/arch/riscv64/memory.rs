@@ -4,6 +4,19 @@ pub fn init() {
     heap_test();
 }
 
+/// RISC-V HHDM mappings are currently supplied by the boot environment, but
+/// this kernel has no architecture-level mechanism to alter their page-table
+/// memory attributes. Refuse the request rather than expose cacheable MMIO.
+///
+/// # Safety
+///
+/// The caller must still uphold the `MmioMapping` device-range requirements.
+pub(crate) unsafe fn map_uncached_mmio(
+    _range: crate::mm::dma::PageRange,
+) -> Result<(), crate::mm::dma::MmioError> {
+    Err(crate::mm::dma::MmioError::MappingMissing)
+}
+
 /// Translate an address through the active RISC-V page table.
 ///
 /// Sv39, Sv48, and Sv57 use the same 512-entry page-table format, differing

@@ -6,15 +6,7 @@
 
 use core::ptr::NonNull;
 
-use x86_64::registers::control::Cr3;
-use x86_64::structures::paging::{
-    mapper::FlagUpdateError, Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame,
-    Size2MiB, Size4KiB,
-};
-use x86_64::{PhysAddr, VirtAddr};
-
-use crate::arch::x86_64::paging::X86FrameAllocator;
-use crate::mm::frame_alloc::{dealloc_continuous_mem, find_aligned_continuous_mem, PAGE_SIZE};
+use crate::mm::frame_alloc::{PAGE_SIZE, dealloc_continuous_mem, find_aligned_continuous_mem};
 use crate::mm::phys_to_virt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,14 +24,14 @@ pub enum MmioError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct PageRange {
-    base: u64,
-    pages: usize,
+pub(crate) struct PageRange {
+    pub(crate) base: u64,
+    pub(crate) pages: usize,
     offset: usize,
 }
 
 impl PageRange {
-    fn new(address: u64, len: usize) -> Result<Self, MmioError> {
+    pub(crate) fn new(address: u64, len: usize) -> Result<Self, MmioError> {
         if len == 0 {
             return Err(MmioError::Empty);
         }
@@ -138,47 +130,10 @@ impl MmioMapping {
     /// # Safety
     ///
     /// `physical_address..physical_address + len` must identify a device MMIO
-    /// range. It remains mapped until the kernel changes the active page table.
-    pub unsafe fn map(physical_address: u64, len: usize) -> Result<Self, MmioError> {
+    /// range. The caller must retain this mapping while accessing the device.
+    pub unsafe fn map_uncached(physical_address: u64, len: usize) -> Result<Self, MmioError> {
         let range = PageRange::new(physical_address, len)?;
-        let mut mapper = unsafe {
-            OffsetPageTable::new(
-                &mut *(phys_to_virt(Cr3::read().0.start_address().as_u64()) as *mut PageTable),
-                VirtAddr::new(phys_to_virt(0)),
-            )
-        };
-        let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_CACHE;
-        for page_index in 0..range.pages {
-            let virtual_address = phys_to_virt(range.base + page_index as u64 * PAGE_SIZE as u64);
-            let page = Page::<Size4KiB>::containing_address(VirtAddr::new(virtual_address));
-            let result = unsafe { mapper.update_flags(page, flags) };
-            match result {
-                Ok(flush) => flush.flush(),
-                // Limine commonly maps the HHDM with 2 MiB pages. A 4 KiB
-                // flag update cannot split such a mapping, so mark the
-                // containing huge page uncached instead.
-                Err(FlagUpdateError::ParentEntryHugePage) => {
-                    let huge = Page::<Size2MiB>::containing_address(VirtAddr::new(virtual_address));
-                    unsafe { mapper.update_flags(huge, flags) }
-                        .map_err(|_| MmioError::MappingMissing)?
-                        .flush();
-                }
-                Err(FlagUpdateError::PageNotMapped) => {
-                    let physical_address = range.base + page_index as u64 * PAGE_SIZE as u64;
-                    unsafe {
-                        mapper
-                            .map_to(
-                                page,
-                                PhysFrame::containing_address(PhysAddr::new(physical_address)),
-                                flags,
-                                &mut X86FrameAllocator,
-                            )
-                            .map_err(|_| MmioError::MappingMissing)?
-                            .flush();
-                    }
-                }
-            }
-        }
+        unsafe { crate::arch::memory::map_uncached_mmio(range) }?;
         let virtual_address = NonNull::new(phys_to_virt(physical_address) as *mut u8)
             .expect("HHDM virtual address must not be null");
         Ok(Self {
@@ -188,6 +143,15 @@ impl MmioMapping {
             page_base: range.base,
             pages: range.pages,
         })
+    }
+
+    /// Backward-compatible name for [`Self::map_uncached`].
+    ///
+    /// # Safety
+    ///
+    /// Same requirements as [`Self::map_uncached`].
+    pub unsafe fn map(physical_address: u64, len: usize) -> Result<Self, MmioError> {
+        unsafe { Self::map_uncached(physical_address, len) }
     }
 
     pub fn physical_address(&self) -> u64 {

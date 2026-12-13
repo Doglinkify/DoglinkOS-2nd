@@ -1,8 +1,6 @@
 pub mod bitmap;
-pub mod frame_alloc;
-
-#[cfg(target_arch = "x86_64")]
 pub mod dma;
+pub mod frame_alloc;
 
 use core::sync::atomic::{AtomicU64, Ordering};
 

@@ -28,6 +28,10 @@ struct Args {
     #[argh(switch)]
     #[argh(description = "use an AHCI storage controller instead of virtio-blk")]
     ahci: bool,
+
+    #[argh(switch)]
+    #[argh(description = "use an NVMe storage controller instead of virtio-blk")]
+    nvme: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -40,6 +44,10 @@ fn main() -> anyhow::Result<()> {
     ensure!(
         !args.acpi_off || args.dtb.is_none(),
         "--acpi-off cannot be combined with --dtb because the no-DTB Limine configuration does not load a DTB file"
+    );
+    ensure!(
+        !(args.ahci && args.nvme),
+        "--ahci and --nvme cannot be combined"
     );
 
     let limine_config = assets.join(if args.acpi_off {
@@ -77,7 +85,7 @@ fn main() -> anyhow::Result<()> {
     println!("Created RISC-V UEFI disk image at {}", image.display());
 
     if args.boot {
-        boot(&image, args.acpi_off, args.ahci)?;
+        boot(&image, args.acpi_off, args.ahci, args.nvme)?;
     }
     Ok(())
 }
@@ -121,7 +129,7 @@ fn dump_dtb(output: &Path) -> anyhow::Result<PathBuf> {
     Ok(output.to_path_buf())
 }
 
-fn boot(image: &Path, acpi_off: bool, ahci: bool) -> anyhow::Result<()> {
+fn boot(image: &Path, acpi_off: bool, ahci: bool, nvme: bool) -> anyhow::Result<()> {
     let firmware = Prebuilt::fetch(Source::LATEST, "target/ovmf-riscv64")
         .context("failed to fetch RISC-V UEFI firmware")?;
     let code = firmware.get_file(Arch::Riscv64, FileType::Code);
@@ -171,6 +179,8 @@ fn boot(image: &Path, acpi_off: bool, ahci: bool) -> anyhow::Result<()> {
             "-device",
             "ide-hd,drive=disk0,bus=ahci.0",
         ]);
+    } else if nvme {
+        qemu.args(["-device", "nvme,drive=disk0,serial=deadbeef"]);
     } else {
         qemu.args(["-device", "virtio-blk-device,drive=disk0"]);
     }

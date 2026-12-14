@@ -6,19 +6,21 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use nvme::{Allocator, Device, IoQueuePair, Namespace};
 use spin::{Lazy, Mutex};
-use x86_64::registers::control::Cr3;
-use x86_64::structures::paging::{
-    Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB,
-};
-use x86_64::{PhysAddr, VirtAddr};
 
-use crate::arch::x86_64::paging::X86FrameAllocator;
-use crate::mm::frame_alloc::{PAGE_SIZE, dealloc_continuous_mem, find_continuous_mem};
+use crate::mm::dma::MmioMapping;
+use crate::mm::frame_alloc::{dealloc_continuous_mem, find_continuous_mem, PAGE_SIZE};
 use crate::mm::{phys_to_virt, virt_to_phys};
 use crate::pcie::enumrate::doit;
 
+const NVME_MMIO_SIZE: usize = 32 * PAGE_SIZE;
+
 type SharedNvmeDevice = Arc<Mutex<Device<NvmeAllocator>>>;
 type LockedQueuePair = Mutex<IoQueuePair<NvmeAllocator>>;
+
+struct NvmeController {
+    _mmio: MmioMapping,
+    device: SharedNvmeDevice,
+}
 
 pub struct NvmeAllocator {
     allocations: Mutex<BTreeMap<usize, usize>>,
@@ -157,12 +159,12 @@ impl crate::vfs::VfsFile for NvmeBlockDevice {
     }
 }
 
-pub struct NvmeManager(Vec<SharedNvmeDevice>);
+pub struct NvmeManager(Vec<NvmeController>);
 
 impl NvmeManager {
     pub fn iter(&self) -> impl Iterator<Item = Vec<NvmeBlockDevice>> + use<'_> {
-        self.0.iter().map(|device| {
-            let mut controller = device.lock();
+        self.0.iter().map(|controller| {
+            let mut controller = controller.device.lock();
             let namespaces = controller.identify_namespaces(0).unwrap();
 
             let mapper = |namespace: Namespace| {
@@ -197,35 +199,24 @@ pub static NVME: Lazy<NvmeManager> = Lazy::new(|| {
         if config.class_code == 1 && config.subclass == 8 {
             let physical_address =
                 (config.bar[0] & 0xfffffff0u32) as u64 + ((config.bar[1] as u64) << 32);
-            let virtual_address = phys_to_virt(physical_address);
-            let mut pgt = unsafe {
-                OffsetPageTable::new(
-                    &mut *(phys_to_virt(Cr3::read().0.start_address().as_u64()) as *mut PageTable),
-                    VirtAddr::new(crate::mm::phys_to_virt(0)),
-                )
-            };
-            for pg in 0..32 {
-                unsafe {
-                    let _ = pgt
-                        .map_to(
-                            Page::<Size4KiB>::containing_address(VirtAddr::new(
-                                virtual_address + pg * 4096,
-                            )),
-                            PhysFrame::containing_address(PhysAddr::new(
-                                physical_address + pg * 4096,
-                            )),
-                            PageTableFlags::WRITABLE
-                                | PageTableFlags::PRESENT
-                                | PageTableFlags::NO_CACHE,
-                            &mut X86FrameAllocator,
-                        )
-                        .map(|f| f.flush());
+            let mmio = match unsafe { MmioMapping::map_uncached(physical_address, NVME_MMIO_SIZE) }
+            {
+                Ok(mmio) => mmio,
+                Err(error) => {
+                    crate::println!(
+                        "[WARN] blockdev: nvme: failed to map MMIO range at {:#x}: {:?}",
+                        physical_address,
+                        error
+                    );
+                    return;
                 }
-            }
-
-            let virtual_address = virtual_address as usize;
-            let device = Device::init(virtual_address, NvmeAllocator::new()).unwrap();
-            connections.push(Arc::new(Mutex::new(device)));
+            };
+            let device = Device::init(mmio.virtual_address() as usize, NvmeAllocator::new())
+                .expect("nvme: failed to initialize controller");
+            connections.push(NvmeController {
+                _mmio: mmio,
+                device: Arc::new(Mutex::new(device)),
+            });
         }
     });
 

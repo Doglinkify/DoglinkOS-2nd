@@ -6,7 +6,7 @@
 
 use core::ptr::NonNull;
 
-use crate::mm::frame_alloc::{PAGE_SIZE, dealloc_continuous_mem, find_aligned_continuous_mem};
+use crate::mm::frame_alloc::{dealloc_continuous_mem, find_aligned_continuous_mem, PAGE_SIZE};
 use crate::mm::phys_to_virt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,6 +125,11 @@ pub struct MmioMapping {
     page_base: u64,
     pages: usize,
 }
+
+// An MMIO mapping is a stable virtual address plus immutable metadata. Access
+// remains unsafe and is synchronized by the driver that owns the registers.
+unsafe impl Send for MmioMapping {}
+unsafe impl Sync for MmioMapping {}
 
 impl MmioMapping {
     /// # Safety

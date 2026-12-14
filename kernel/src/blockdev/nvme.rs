@@ -8,44 +8,54 @@ use nvme::{Allocator, Device, IoQueuePair, Namespace};
 use spin::{Lazy, Mutex};
 use x86_64::registers::control::Cr3;
 use x86_64::structures::paging::{
-    Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB, Translate,
+    Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB,
 };
 use x86_64::{PhysAddr, VirtAddr};
 
 use crate::arch::x86_64::paging::X86FrameAllocator;
-use crate::mm::frame_alloc::{dealloc_physical_page, find_continuous_mem};
-use crate::mm::phys_to_virt;
+use crate::mm::frame_alloc::{PAGE_SIZE, dealloc_continuous_mem, find_continuous_mem};
+use crate::mm::{phys_to_virt, virt_to_phys};
 use crate::pcie::enumrate::doit;
 
 type SharedNvmeDevice = Arc<Mutex<Device<NvmeAllocator>>>;
 type LockedQueuePair = Mutex<IoQueuePair<NvmeAllocator>>;
 
-pub struct NvmeAllocator;
+pub struct NvmeAllocator {
+    allocations: Mutex<BTreeMap<usize, usize>>,
+}
+
+impl NvmeAllocator {
+    pub fn new() -> Self {
+        Self {
+            allocations: Mutex::new(BTreeMap::new()),
+        }
+    }
+}
 
 impl Allocator for NvmeAllocator {
     unsafe fn allocate(&self, size: usize) -> usize {
-        // println!("[DEBUG] NvmeAllocator got a request of {size} bytes");
-        let res = phys_to_virt(
-            find_continuous_mem(size.div_ceil(4096)).expect("nvme: DMA allocation failed"),
-        ) as usize;
-        unsafe { (res as *mut u8).write_bytes(0, 4096) };
-        res
+        let pages = size.div_ceil(PAGE_SIZE);
+        let address =
+            phys_to_virt(find_continuous_mem(pages).expect("nvme: DMA allocation failed")) as usize;
+
+        unsafe { (address as *mut u8).write_bytes(0, pages * PAGE_SIZE) };
+        self.allocations.lock().insert(address, pages);
+        address
     }
 
     unsafe fn deallocate(&self, addr: usize) {
-        dealloc_physical_page(addr as u64 - phys_to_virt(0));
+        let pages = self
+            .allocations
+            .lock()
+            .remove(&addr)
+            .expect("nvme: DMA deallocation for unknown address");
+        let physical_address =
+            virt_to_phys(addr as u64).expect("nvme: DMA deallocation address is not mapped");
+        dealloc_continuous_mem(physical_address, pages);
     }
 
     fn translate(&self, addr: usize) -> usize {
-        let pgt = unsafe {
-            OffsetPageTable::new(
-                &mut *(phys_to_virt(Cr3::read().0.start_address().as_u64()) as *mut PageTable),
-                VirtAddr::new(crate::mm::phys_to_virt(0)),
-            )
-        };
-        pgt.translate_addr(VirtAddr::new(addr as u64))
-            .unwrap()
-            .as_u64() as usize
+        virt_to_phys(addr as u64).expect("nvme: DMA translation address is not mapped") as usize
     }
 }
 
@@ -214,7 +224,7 @@ pub static NVME: Lazy<NvmeManager> = Lazy::new(|| {
             }
 
             let virtual_address = virtual_address as usize;
-            let device = Device::init(virtual_address, NvmeAllocator).unwrap();
+            let device = Device::init(virtual_address, NvmeAllocator::new()).unwrap();
             connections.push(Arc::new(Mutex::new(device)));
         }
     });

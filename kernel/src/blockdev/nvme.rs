@@ -8,7 +8,7 @@ use nvme::{Allocator, Device, IoQueuePair, Namespace};
 use spin::{Lazy, Mutex};
 
 use crate::mm::dma::MmioMapping;
-use crate::mm::frame_alloc::{dealloc_continuous_mem, find_continuous_mem, PAGE_SIZE};
+use crate::mm::frame_alloc::{PAGE_SIZE, dealloc_continuous_mem, find_continuous_mem};
 use crate::mm::{phys_to_virt, virt_to_phys};
 use crate::pcie::enumrate::doit;
 
@@ -133,6 +133,7 @@ impl fatfs::Seek for NvmeBlockDevice {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 impl crate::vfs::VfsFile for NvmeBlockDevice {
     fn size(&mut self) -> usize {
         self.namespace.block_count() as usize * self.namespace.block_size() as usize

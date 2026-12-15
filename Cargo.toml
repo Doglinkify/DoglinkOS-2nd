@@ -2,3 +2,6 @@
 members = ["builder", "builder-riscv", "kernel", "app-rt", "apps/init", "apps/infinite-loop", "apps/imgview", "apps/ipc-demo", "apps/upppd"]
 resolver = "2"
 default-members = ["builder"]
+
+[patch."https://github.com/plos-clan/nvme-rs"]
+nvme = { path = "vendor/nvme-rs" }

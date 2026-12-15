@@ -6,7 +6,7 @@
 
 use core::ptr::NonNull;
 
-use crate::mm::frame_alloc::{dealloc_continuous_mem, find_aligned_continuous_mem, PAGE_SIZE};
+use crate::mm::frame_alloc::{PAGE_SIZE, dealloc_continuous_mem, find_aligned_continuous_mem};
 use crate::mm::phys_to_virt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,7 +27,7 @@ pub enum MmioError {
 pub(crate) struct PageRange {
     pub(crate) base: u64,
     pub(crate) pages: usize,
-    offset: usize,
+    pub(crate) offset: usize,
 }
 
 impl PageRange {
@@ -138,9 +138,9 @@ impl MmioMapping {
     /// range. The caller must retain this mapping while accessing the device.
     pub unsafe fn map_uncached(physical_address: u64, len: usize) -> Result<Self, MmioError> {
         let range = PageRange::new(physical_address, len)?;
-        unsafe { crate::arch::memory::map_uncached_mmio(range) }?;
-        let virtual_address = NonNull::new(phys_to_virt(physical_address) as *mut u8)
-            .expect("HHDM virtual address must not be null");
+        let virtual_address = unsafe { crate::arch::memory::map_uncached_mmio(range) }?;
+        let virtual_address = NonNull::new(virtual_address as *mut u8)
+            .expect("MMIO virtual address must not be null");
         Ok(Self {
             physical_address,
             virtual_address,

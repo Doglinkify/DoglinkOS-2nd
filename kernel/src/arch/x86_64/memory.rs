@@ -36,7 +36,7 @@ pub fn virt_to_phys(address: u64) -> Option<u64> {
 /// `range` must describe device MMIO, not ordinary RAM. Changing the cache
 /// attributes of a huge HHDM mapping also affects the entire containing 2 MiB
 /// page.
-pub(crate) unsafe fn map_uncached_mmio(range: PageRange) -> Result<(), MmioError> {
+pub(crate) unsafe fn map_uncached_mmio(range: PageRange) -> Result<u64, MmioError> {
     let mut mapper = unsafe {
         OffsetPageTable::new(
             &mut *(crate::mm::phys_to_virt(Cr3::read().0.start_address().as_u64())
@@ -72,5 +72,5 @@ pub(crate) unsafe fn map_uncached_mmio(range: PageRange) -> Result<(), MmioError
             },
         }
     }
-    Ok(())
+    Ok(crate::mm::phys_to_virt(range.base + range.offset as u64))
 }

@@ -770,7 +770,6 @@ dependencies = [
 [[package]]
 name = "nvme"
 version = "0.3.0"
-source = "git+https://github.com/plos-clan/nvme-rs?rev=04c5a8f067def0df813058f2edcb3f3d58c8b33e#04c5a8f067def0df813058f2edcb3f3d58c8b33e"
 
 [[package]]
 name = "once_cell"

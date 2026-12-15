@@ -169,11 +169,6 @@ impl NvmeManager {
             let namespaces = controller.identify_namespaces(0).unwrap();
 
             let mapper = |namespace: Namespace| {
-                // Some(NvmeBlockDevice {
-                //     namespace,
-                //     qpairs: BTreeMap::new(),
-                // })
-
                 let qpair = controller
                     .create_io_queue_pair(namespace.clone(), 64)
                     .ok()?;
@@ -192,8 +187,6 @@ impl NvmeManager {
 }
 
 pub static NVME: Lazy<NvmeManager> = Lazy::new(|| {
-    // crate::println!("[INFO] nvme: initializer called");
-
     let mut connections = Vec::new();
 
     doit(|_, _, _, config| {
@@ -220,8 +213,6 @@ pub static NVME: Lazy<NvmeManager> = Lazy::new(|| {
             });
         }
     });
-
-    // crate::println!("[INFO] nvme: initializer returned");
 
     NvmeManager(connections)
 });

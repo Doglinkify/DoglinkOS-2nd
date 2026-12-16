@@ -14,9 +14,7 @@ use limine::{BaseRevision, RequestsEndMarker, RequestsStartMarker};
 use DoglinkOS_2nd::blockdev::ahci::init as init_ahci;
 use DoglinkOS_2nd::blockdev::nvme::init as init_nvme;
 use DoglinkOS_2nd::inputdev::init as init_inputdev;
-#[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::mm::dma::test as test_dma;
-#[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::mm::frame_alloc::test as test_page_alloc;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::net::init as init_net;
@@ -67,6 +65,9 @@ extern "C" fn kmain() -> ! {
     test_pcie();
     init_ahci();
     init_nvme();
+    DoglinkOS_2nd::inputdev::test();
+    test_page_alloc();
+    test_dma();
 
     #[cfg(target_arch = "riscv64")]
     DoglinkOS_2nd::arch::interrupt::enable();
@@ -83,9 +84,6 @@ extern "C" fn kmain() -> ! {
 
 #[cfg(target_arch = "x86_64")]
 fn x86_64_main() -> ! {
-    DoglinkOS_2nd::inputdev::test();
-    test_page_alloc();
-    test_dma();
     test_xhci();
     init_xhci();
     init_net();

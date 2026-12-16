@@ -1,3 +1,4 @@
+pub mod cpu;
 pub mod fpu;
 pub mod inputdev;
 pub mod interrupt;

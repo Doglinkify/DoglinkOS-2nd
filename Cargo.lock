@@ -621,6 +621,7 @@ version = "0.1.0"
 dependencies = [
  "dlos-app-rt",
  "good_memory_allocator",
+ "zune-gif",
  "zune-jpeg",
  "zune-png",
  "zune-ppm",
@@ -1498,9 +1499,18 @@ checksum = "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e"
 
 [[package]]
 name = "zune-core"
-version = "0.5.1"
+version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb8a0807f7c01457d0379ba880ba6322660448ddebc890ce29bb64da71fb40f9"
+checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+
+[[package]]
+name = "zune-gif"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5448cba07bc287d28f64601006d34a2911015bba34bdd0429d49226a62290a07"
+dependencies = [
+ "zune-core",
+]
 
 [[package]]
 name = "zune-inflate"

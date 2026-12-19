@@ -229,6 +229,7 @@ fn build_img(serial_console: bool) -> PathBuf {
         ("/res/test2_16.png", assets_dir.join("test2_16.png")),
         ("/res/test2.ppm", assets_dir.join("test2.ppm")),
         ("/res/test2.qoi", assets_dir.join("test2.qoi")),
+        ("/res/test2.gif", assets_dir.join("test2.gif")),
         ("/res/demo.dlv", assets_dir.join("demo.dlv")),
         ("/res/demo-dlv2.dlv", assets_dir.join("demo-dlv2.dlv")),
         ("/res/demo.avi", assets_dir.join("demo-mjpeg.avi")),

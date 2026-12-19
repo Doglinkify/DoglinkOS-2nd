@@ -9,6 +9,7 @@ use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 use zune_png::{PngDecoder, zune_core::result::DecodingResult};
 use zune_ppm::PPMDecoder;
 use zune_qoi::QoiDecoder;
+use zune_gif::GifDecoder;
 
 #[global_allocator]
 static ALLOCATOR: SpinLockedAllocator = SpinLockedAllocator::empty();
@@ -106,6 +107,12 @@ fn process_file(path: &[u8]) -> (alloc::vec::Vec<u8>, usize, usize) {
         }
     } else if path.ends_with(".qoi") {
         let mut decoder = QoiDecoder::new(ZCursor::new(&file_content));
+        decoder.decode_headers().unwrap();
+        let (width, height) = decoder.dimensions().unwrap();
+        let res = decoder.decode().unwrap();
+        (res, width, height)
+    } else if path.ends_with(".gif") {
+        let mut decoder = GifDecoder::new(ZCursor::new(&file_content));
         decoder.decode_headers().unwrap();
         let (width, height) = decoder.dimensions().unwrap();
         let res = decoder.decode().unwrap();

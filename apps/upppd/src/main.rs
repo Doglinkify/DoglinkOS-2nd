@@ -156,7 +156,7 @@ fn main() {
                     }
                 }
                 ClientReply::Transmit(len) => {
-                    write_raw(serial_fd, &tx_buf[..len]);
+                    sys_write(serial_fd, &tx_buf[..len]);
                     let ack = build_ack(0);
                     if sys_ipc_send(handle, &ack) < 0 {
                         let _ = sys_ipc_close(handle);
@@ -207,7 +207,7 @@ fn handle_ppp_actions(
     match ppp.poll(tx_buf, rx_buf) {
         PPPoSAction::None => false,
         PPPoSAction::Transmit(len) => {
-            write_raw(serial_fd, &tx_buf[..len]);
+            sys_write(serial_fd, &tx_buf[..len]);
             true
         }
         PPPoSAction::Received(range) => {
@@ -272,9 +272,4 @@ fn build_status_event(phase: Phase, ipv4: Option<&ppproto::Ipv4Status>) -> [u8; 
         }
     }
     buf
-}
-
-fn write_raw(fd: usize, buf: &[u8]) {
-    let raw = unsafe { core::str::from_utf8_unchecked(buf) };
-    sys_write(fd, raw);
 }

@@ -209,7 +209,7 @@ fn shell_main_loop() {
                 while remaining_size > 0 {
                     let will_read = core::cmp::min(remaining_size, 512);
                     sys_read2(fd, &mut buf[..will_read]);
-                    sys_write(1, str::from_utf8(&buf[..will_read]).unwrap());
+                    sys_write(1, &buf[..will_read]);
                     remaining_size -= will_read;
                 }
                 sys_close(fd);
@@ -221,8 +221,8 @@ fn shell_main_loop() {
                 let mut line_buf = [0u8; 128];
                 while line_buf[0] != b'E' || line_buf[1] != b'O' || line_buf[2] != b'F' {
                     let len = read_line(&mut line_buf);
-                    sys_write(fd, str::from_utf8(&line_buf[..len]).unwrap());
-                    sys_write(fd, "\n");
+                    sys_write(fd, &line_buf[..len]);
+                    sys_write(fd, b"\n");
                 }
                 sys_close(fd);
             } else {
@@ -256,17 +256,17 @@ fn shell_main_loop() {
             sys_remove("/test.txt");
         } else if let Some(freq) = cmd.strip_prefix("beep ") {
             if let Some(fd) = sys_open("/dev/pcspk", false) {
-                sys_write(fd, freq);
+                sys_write(fd, freq.as_bytes());
                 let start = sys_getticks();
                 while sys_getticks() < start + 50 {}
-                sys_write(fd, "stop");
+                sys_write(fd, b"stop");
                 sys_close(fd);
             } else {
                 println!("error while opening /dev/pcspk");
             }
         } else if cmd == "poweroff" || cmd == "reboot" {
             if let Some(fd) = sys_open("/dev/power", false) {
-                sys_write(fd, cmd);
+                sys_write(fd, cmd.as_bytes());
                 sys_close(fd);
             } else {
                 println!("error while opening /dev/power");
@@ -305,7 +305,7 @@ fn shell_main_loop() {
 
 #[unsafe(no_mangle)]
 extern "C" fn _start() -> ! {
-    sys_write(0, "\n\nDoglinkOS Shell v1.4.1\n");
+    sys_write(0, b"\n\nDoglinkOS Shell v1.4.1\n");
     shell_main_loop();
     if sys_fork() == 0 {
         // child

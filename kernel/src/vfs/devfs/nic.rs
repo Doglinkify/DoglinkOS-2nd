@@ -46,8 +46,11 @@ impl VfsFile for NicDevice {
         }
     }
 
-    fn write(&mut self, _buf: &[u8]) -> usize {
-        0
+    fn write(&mut self, buf: &[u8]) -> usize {
+        let mut nics = crate::net::NICS.lock();
+        let nic = &mut nics[self.idx];
+        let res = nic.send_frame(buf);
+        if res { buf.len() } else { 0 }
     }
 
     fn seek(&mut self, _pos: crate::vfs::SeekFrom) -> usize {

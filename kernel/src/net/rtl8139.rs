@@ -8,12 +8,17 @@ use crate::{
     println,
 };
 
+const TX_START_OFFSET: [u16; 4] = [0x20, 0x24, 0x28, 0x2c];
+const TX_STATUS_OFFSET: [u16; 4] = [0x10, 0x14, 0x18, 0x1c];
+
 struct Rtl8139 {
     io_base: u16,
     mac: [u8; 6],
     rx_buffer: DmaBuffer,
     cur_rx: u16,
     frame_queue: VecDeque<Vec<u8>>,
+    tx_buffer: DmaBuffer,
+    cur_tx: usize,
 }
 
 impl Rtl8139 {
@@ -50,6 +55,18 @@ impl Rtl8139 {
             PortWriteOnly::new(io_base + 0x30).write(phys_addr);
         }
 
+        // init transmit buffer
+        let tx_buffer = DmaBuffer::new(PAGE_SIZE, PAGE_SIZE).unwrap();
+        let phys_addr2: u32 = tx_buffer
+            .physical_address()
+            .try_into()
+            .expect("DMA buffer address cannot fit in 32-bit");
+        for i in 0..4 {
+            unsafe {
+                PortWriteOnly::new(io_base + TX_START_OFFSET[i]).write(phys_addr2);
+            }
+        }
+
         // skip setting up IMR+ISR because we use polling for now
 
         // configure receive buffer
@@ -68,6 +85,8 @@ impl Rtl8139 {
             rx_buffer,
             cur_rx: 0,
             frame_queue: VecDeque::new(),
+            tx_buffer,
+            cur_tx: 0,
         }
     }
 }
@@ -160,6 +179,21 @@ impl super::Nic for Rtl8139 {
 
     fn pop_frame(&mut self) -> Result<Vec<u8>, ()> {
         self.frame_queue.pop_front().ok_or(())
+    }
+
+    fn send_frame(&mut self, buf: &[u8]) -> bool {
+        if buf.len() > 1792 {
+            false
+        } else {
+            unsafe {
+                core::ptr::copy(buf.as_ptr(), self.tx_buffer.as_ptr(), buf.len());
+                PortWriteOnly::new(self.io_base + TX_STATUS_OFFSET[self.cur_tx])
+                    .write(buf.len() as u32 & 0x1fff);
+            }
+            println!("[DEBUG] rtl8139: buf len {}", buf.len());
+            self.cur_tx = (self.cur_tx + 1) & 3;
+            true
+        }
     }
 }
 

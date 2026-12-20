@@ -17,6 +17,8 @@ pub trait Nic: Send {
             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
         )
     }
+
+    fn send_frame(&mut self, buf: &[u8]) -> bool;
 }
 
 pub static NICS: Lazy<Mutex<Vec<Box<dyn Nic>>>> = Lazy::new(|| Mutex::new(Vec::new()));

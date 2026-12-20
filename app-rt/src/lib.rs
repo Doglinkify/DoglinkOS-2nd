@@ -9,7 +9,7 @@ pub fn sys_test() {
     }
 }
 
-pub fn sys_write(fd: usize, buf: &str) {
+pub fn sys_write(fd: usize, buf: &[u8]) {
     unsafe {
         core::arch::asm!(
             "int 0x80",
@@ -406,7 +406,7 @@ struct Stdout;
 
 impl core::fmt::Write for Stdout {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        sys_write(1, s);
+        sys_write(1, s.as_bytes());
         Ok(())
     }
 }
@@ -431,7 +431,7 @@ struct Stderr;
 
 impl core::fmt::Write for Stderr {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        sys_write(0, s);
+        sys_write(0, s.as_bytes());
         Ok(())
     }
 }

@@ -37,5 +37,4 @@ pub mod stdio;
 pub mod task;
 #[cfg(target_arch = "x86_64")]
 pub mod vfs;
-#[cfg(target_arch = "x86_64")]
 pub mod xhci;

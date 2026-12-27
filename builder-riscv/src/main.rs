@@ -1,6 +1,6 @@
 use anyhow::{Context, ensure};
 use argh::FromArgs;
-use builder::ImageBuilder;
+use builder::{ImageBuilder, build_usb_storage_image};
 use ovmf_prebuilt::{Arch, FileType, Prebuilt, Source};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,22 @@ struct Args {
     #[argh(switch)]
     #[argh(description = "use an NVMe storage controller instead of virtio-blk")]
     nvme: bool,
+
+    #[argh(switch)]
+    #[argh(description = "attach the generated USB BOT test disk at startup")]
+    usb_storage: bool,
+
+    #[argh(switch)]
+    #[argh(description = "add an empty qemu-xhci controller for USB hotplug tests")]
+    xhci: bool,
+
+    #[argh(switch)]
+    #[argh(description = "disable qemu-xhci USB 3 root ports (p3=0)")]
+    xhci_usb2_only: bool,
+
+    #[argh(option)]
+    #[argh(description = "path for the generated USB BOT test disk")]
+    usb_storage_image: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -41,6 +57,18 @@ fn main() -> anyhow::Result<()> {
     let kernel = Path::new(env!("CARGO_BIN_FILE_DOGLINKOS_2ND"));
     let image = workspace.join("DoglinkOS-2nd-riscv64.img");
     let generated_dtb = workspace.join("DoglinkOS-2nd-riscv64.dtb");
+    let usb_storage_path = args
+        .usb_storage_image
+        .clone()
+        .unwrap_or_else(|| workspace.join("usb-hotplug-test-riscv64.img"));
+    if args.usb_storage || args.usb_storage_image.is_some() {
+        build_usb_storage_image(&usb_storage_path)
+            .context("failed to build USB storage test image")?;
+        println!(
+            "Created USB BOT test image at {}",
+            usb_storage_path.display()
+        );
+    }
     ensure!(
         !args.acpi_off || args.dtb.is_none(),
         "--acpi-off cannot be combined with --dtb because the no-DTB Limine configuration does not load a DTB file"
@@ -85,7 +113,16 @@ fn main() -> anyhow::Result<()> {
     println!("Created RISC-V UEFI disk image at {}", image.display());
 
     if args.boot {
-        boot(&image, args.acpi_off, args.ahci, args.nvme)?;
+        boot(
+            &image,
+            args.acpi_off,
+            args.ahci,
+            args.nvme,
+            args.usb_storage,
+            args.xhci,
+            args.xhci_usb2_only,
+            &usb_storage_path,
+        )?;
     }
     Ok(())
 }
@@ -129,7 +166,16 @@ fn dump_dtb(output: &Path) -> anyhow::Result<PathBuf> {
     Ok(output.to_path_buf())
 }
 
-fn boot(image: &Path, acpi_off: bool, ahci: bool, nvme: bool) -> anyhow::Result<()> {
+fn boot(
+    image: &Path,
+    acpi_off: bool,
+    ahci: bool,
+    nvme: bool,
+    usb_storage: bool,
+    xhci: bool,
+    xhci_usb2_only: bool,
+    usb_storage_path: &Path,
+) -> anyhow::Result<()> {
     let firmware = Prebuilt::fetch(Source::LATEST, "target/ovmf-riscv64")
         .context("failed to fetch RISC-V UEFI firmware")?;
     let code = firmware.get_file(Arch::Riscv64, FileType::Code);
@@ -184,6 +230,29 @@ fn boot(image: &Path, acpi_off: bool, ahci: bool, nvme: bool) -> anyhow::Result<
     } else {
         qemu.args(["-device", "virtio-blk-device,drive=disk0"]);
     }
+
+    let needs_xhci = xhci || xhci_usb2_only || usb_storage;
+    if needs_xhci {
+        let xhci_device = if xhci_usb2_only || usb_storage {
+            "qemu-xhci,id=xhci,p3=0"
+        } else {
+            "qemu-xhci,id=xhci"
+        };
+        qemu.args(["-device", xhci_device]);
+    }
+    if usb_storage {
+        let usb_drive = format!(
+            "if=none,format=raw,readonly=on,id=usb-storage-drive,file={}",
+            usb_storage_path.display()
+        );
+        qemu.args([
+            "-drive",
+            usb_drive.as_str(),
+            "-device",
+            "usb-storage,id=usb-storage-start,drive=usb-storage-drive,bus=xhci.0",
+        ]);
+    }
+
     let status = qemu
         .status()
         .context("failed to launch qemu-system-riscv64")?;

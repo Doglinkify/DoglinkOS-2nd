@@ -1,6 +1,8 @@
 //! Read-only USB mass-storage block devices exposed through devfs.
 
-use alloc::{string::String, sync::Arc, vec::Vec};
+#[cfg(target_arch = "x86_64")]
+use alloc::sync::Arc;
+use alloc::{string::String, vec::Vec};
 use core::fmt;
 use gpt_disk_io::{
     BlockIo,
@@ -246,6 +248,7 @@ impl BlockIo for UsbBlockDevice {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 impl crate::vfs::VfsFile for UsbBlockDevice {
     fn size(&mut self) -> usize {
         self.capacity_bytes()
@@ -273,6 +276,7 @@ impl crate::vfs::VfsFile for UsbBlockDevice {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn open(path: &str) -> Result<Arc<Mutex<dyn crate::vfs::VfsFile>>, ()> {
     let id = path
         .strip_prefix("/usb")

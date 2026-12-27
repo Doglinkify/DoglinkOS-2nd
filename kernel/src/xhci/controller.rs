@@ -30,9 +30,13 @@ const TRANSFER_RING_ENTRIES: usize = COMMAND_RING_ENTRIES - 1;
 const POLL_EVENT_BUDGET: usize = 32;
 const ROOT_PORT_WORK_BUDGET: usize = 2;
 const ROOT_PORT_RESCAN_INTERVAL: u64 = 256;
+#[cfg(target_arch = "x86_64")]
 const PCI_CAP_ID_MSI: u8 = 0x05;
+#[cfg(target_arch = "x86_64")]
 const MSI_CONTROL_ENABLE: u16 = 1;
+#[cfg(target_arch = "x86_64")]
 const MSI_CONTROL_MME_MASK: u16 = 0b111 << 4;
+#[cfg(target_arch = "x86_64")]
 const MSI_CONTROL_64BIT: u16 = 1 << 7;
 
 const MAX_CONTROLLERS: usize = 4;
@@ -43,6 +47,7 @@ const MAX_CONTROLLERS: usize = 4;
 static CONTROLLERS: [AtomicUsize; MAX_CONTROLLERS] =
     [const { AtomicUsize::new(0) }; MAX_CONTROLLERS];
 
+#[cfg(target_arch = "x86_64")]
 fn msi_data_offset(capability_offset: usize, control: u16) -> usize {
     // The message data follows the 32-bit address, and an enabled 64-bit
     // address capability contributes an additional DWORD.
@@ -621,6 +626,7 @@ impl ControllerResources {
         self.service_root_ports(register);
     }
 
+    #[cfg(target_arch = "x86_64")]
     fn enable_msi(&mut self, config: &PCIConfigSpace, bdf: Bdf) {
         let Some(capability) = config.capabilities().find(|cap| cap.id == PCI_CAP_ID_MSI) else {
             crate::println!(
@@ -2301,6 +2307,7 @@ fn discover_one(bdf: Bdf, config: &PCIConfigSpace) -> ControllerState {
                             bdf.function
                         );
                     } else {
+                        #[cfg(target_arch = "x86_64")]
                         controller.enable_msi(config, bdf);
                     }
                     ControllerState::Reset
@@ -2443,6 +2450,9 @@ pub fn test() {
         ),
         None
     );
-    assert_eq!(msi_data_offset(0x40, 0), 0x48);
-    assert_eq!(msi_data_offset(0x40, MSI_CONTROL_64BIT), 0x4c);
+    #[cfg(target_arch = "x86_64")]
+    {
+        assert_eq!(msi_data_offset(0x40, 0), 0x48);
+        assert_eq!(msi_data_offset(0x40, MSI_CONTROL_64BIT), 0x4c);
+    }
 }

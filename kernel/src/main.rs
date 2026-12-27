@@ -23,7 +23,6 @@ use DoglinkOS_2nd::pcie::enumrate::{doit, test as test_pcie};
 use DoglinkOS_2nd::task::init as init_task;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::vfs::init as init_vfs;
-#[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::xhci::{init as init_xhci, test as test_xhci};
 #[cfg(target_arch = "x86_64")]
 use core::arch::asm;
@@ -69,6 +68,9 @@ extern "C" fn kmain() -> ! {
     test_page_alloc();
     test_dma();
 
+    test_xhci();
+    init_xhci();
+
     #[cfg(target_arch = "riscv64")]
     DoglinkOS_2nd::arch::interrupt::enable();
 
@@ -84,8 +86,6 @@ extern "C" fn kmain() -> ! {
 
 #[cfg(target_arch = "x86_64")]
 fn x86_64_main() -> ! {
-    test_xhci();
-    init_xhci();
     init_net();
     init_vfs();
     init_task();

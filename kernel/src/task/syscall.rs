@@ -2,7 +2,7 @@ use crate::blockdev::partition::ahci::AhciPartition;
 use crate::blockdev::partition::nvme::NvmePartition;
 use crate::blockdev::partition::usb::UsbPartition;
 use crate::println;
-use crate::task::process::ORIGINAL_KERNEL_CR3;
+
 use crate::task::process::ProcessContext as SyscallStackFrame;
 use crate::vfs::SeekFrom;
 use crate::vfs::mount;
@@ -84,12 +84,7 @@ unsafe extern "C" fn do_syscall(args: *mut SyscallStackFrame) {
     if call_num < NUM_SYSCALLS {
         if call_num == 4 {
             // sys_exit will free the current page table, so switch to original kernel page table
-            unsafe {
-                x86_64::registers::control::Cr3::write(
-                    ORIGINAL_KERNEL_CR3.0,
-                    ORIGINAL_KERNEL_CR3.1,
-                );
-            }
+            crate::arch::task::activate_original_kernel_address_space();
         }
         SYSCALL_TABLE[call_num](unsafe { &mut *args });
         // sys_exit will call schedule() to load another page table, so we don't need to load it here

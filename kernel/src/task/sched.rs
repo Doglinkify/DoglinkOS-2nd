@@ -1,7 +1,4 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
-use x86_64::PhysAddr;
-use x86_64::registers::control::Cr3;
-use x86_64::structures::paging::PhysFrame;
 
 use super::process::ProcessContext;
 use super::process::ProcessState;
@@ -27,38 +24,7 @@ pub fn switch_to(
     next: usize,
     current_process_exited: bool,
 ) {
-    let current = CURRENT_TASK_ID.load(Ordering::Relaxed);
-    // crate::println!("scheduler: switching from {current} to {next}");
-    let flags = Cr3::read().1;
-    let new_cr3_va;
-    {
-        let tasks = super::process::TASKS.lock();
-        new_cr3_va = tasks[next].as_ref().unwrap().page_table.level_4_table() as *const _ as u64;
-    }
-    let new_cr3 =
-        PhysFrame::from_start_address(PhysAddr::new(new_cr3_va - crate::mm::phys_to_virt(0)))
-            .unwrap();
-    unsafe {
-        Cr3::write(new_cr3, flags);
-    }
-    {
-        let mut tasks = super::process::TASKS.lock();
-        if !current_process_exited {
-            let cur = tasks[current].as_mut().unwrap();
-            cur.context = *context;
-            cur.fs = x86_64::registers::model_specific::FsBase::read();
-            unsafe {
-                core::arch::x86_64::_fxsave64((&mut cur.fpu_state) as *mut _ as *mut u8);
-            }
-        }
-        let nxt = tasks[next].as_ref().unwrap();
-        *context = nxt.context;
-        x86_64::registers::model_specific::FsBase::write(nxt.fs);
-        unsafe {
-            core::arch::x86_64::_fxrstor64((&nxt.fpu_state) as *const _ as *const u8);
-        }
-        CURRENT_TASK_ID.store(next, Ordering::Relaxed);
-    }
+    crate::arch::task::switch_context(context, next, current_process_exited);
 }
 
 pub(crate) extern "C" fn timer(context: *mut super::process::ProcessContext) {

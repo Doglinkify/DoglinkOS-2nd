@@ -6,6 +6,7 @@ pub mod memory;
 pub mod paging;
 pub mod pci;
 pub mod platform_interrupts;
+pub mod task;
 pub mod uart;
 
 pub fn halt() -> ! {

@@ -33,7 +33,7 @@ pub const XHCI_MSI_VECTOR: u8 = 0x50;
 pub fn init() {
     // IDT gates capture the active code-segment selector, so install the
     // kernel GDT and TSS before constructing/loading the IDT.
-    crate::task::reset_gdt();
+    crate::arch::task::init_privilege_transition_cpu();
     println!("[INFO] interrupt: init() called");
     IDT.load();
     println!("[INFO] interrupt: it didn't crash!");

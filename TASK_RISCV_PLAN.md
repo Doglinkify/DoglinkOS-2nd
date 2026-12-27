@@ -33,13 +33,13 @@ pub use riscv64::{cpu, fpu, halt, inputdev, interrupt, memory, pci, platform_int
 pub use x86_64::{cpu, fpu, halt, inputdev, interrupt, memory, pci, platform_interrupts, task, uart};
 ```
 
-每个 `arch/{x86_64,riscv64}/task.rs` 都以相同名称导出最小胶水面：`ProcessContext`、`ArchPageTable`、`ORIGINAL_KERNEL_ADDRESS_SPACE`、`activate_address_space`、`init_task_cpu`、`switch_context` 等。`task` 统一经由 `crate::arch::task::...` 使用它们。
+每个 `arch/{x86_64,riscv64}/task.rs` 都以相同名称导出最小胶水面：`ProcessContext`、`ArchPageTable`、`ORIGINAL_KERNEL_ADDRESS_SPACE`、`activate_address_space`、`switch_context` 等。若架构需要在中断入口安装前配置特权级切换 CPU 状态，还导出 `init_privilege_transition_cpu`；该函数由架构中断初始化路径调用，而非由 process/task 创建调用。`task` 统一经由 `crate::arch::task::...` 使用这些胶水。
 
 这只是静态 `cfg` 的模块 re-export：
 
 - `task/process.rs` 继续持有 `page_table` 和 `context`，但字段类型从 x86 crate 类型改为 `crate::arch::task::{ArchPageTable, ProcessContext}`。
 - `task/sched.rs` 继续决定下一个 PID，但将 CR3/SATP 激活、寄存器/TLS/FPU 保存恢复委派给 `crate::arch::task::switch_context(...)`。
-- `task/mod.rs` 保留 task 初始化语义，但调用 `crate::arch::task::init_task_cpu()` 及 `crate::arch::task::activate_address_space(...)`；x86 的 GDT/TSS 和 RISC-V 的 trap/内核栈细节各自留在 `arch/*`。
+- `task/mod.rs` 保留 task 初始化语义，但调用 `crate::arch::task::activate_address_space(...)`；特权级切换 CPU 状态（x86 的 GDT/TSS，以及 RISC-V 未来所需的 trap/内核栈准备）由各自架构的中断初始化路径在入口安装前完成，并留在 `arch/*`。
 - 通用层不得匹配 x86 的 `Cr3`、`FsBase`、`SegmentSelector`、`OffsetPageTable` 或 RISC-V 的 `satp`、CSR、`sstatus`。
 
 这里**不**定义“所有架构寄存器的统一结构”。`ProcessContext` 是静态选择出的架构 TrapFrame 类型：x86_64 为当前的保存布局，RISC-V 为与 trap 汇编严格匹配的布局。
@@ -79,7 +79,7 @@ RISC-V 首期实现必须提供：
 
 ### 2. `arch: expose static task glue from arch module`
 
-在 `arch/x86_64/` 新建或整理 `task.rs`，将 x86 专属 task 操作从 `task` 内部迁出：CR3 激活、FS base、FXSAVE/FXRSTOR、task CPU 初始化（GDT/TSS）和必要的上下文操作。`arch/x86_64/mod.rs` 导出该模块，`arch/mod.rs` 按既有风格用 `cfg` re-export `task` 模块；x86 后端先实现全部同名胶水符号。
+在 `arch/x86_64/` 新建或整理 `task.rs`，将 x86 专属 task 操作从 `task` 内部迁出：CR3 激活、FS base、FXSAVE/FXRSTOR、特权级切换 CPU 初始化（GDT/TSS）和必要的上下文操作。GDT/TSS 初始化命名为 `init_privilege_transition_cpu`，由 x86 中断初始化路径在 IDT 安装前调用一次，而非由 task 初始化重复调用。`arch/x86_64/mod.rs` 导出该模块，`arch/mod.rs` 按既有风格用 `cfg` re-export `task` 模块；x86 后端先实现全部同名胶水符号。
 
 `task/process.rs` 改为从 `crate::arch::task` 引入 `ProcessContext`、`ArchPageTable` 和原始内核地址空间标识；`task/sched.rs` 改为调用 `arch::task::switch_context`。除依赖归属外不得改变 `TASKS`、PID、状态机和选任务算法。
 

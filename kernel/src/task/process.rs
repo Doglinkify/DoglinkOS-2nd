@@ -1,3 +1,4 @@
+use crate::arch::task::{ArchPageTable, ORIGINAL_KERNEL_ADDRESS_SPACE};
 use crate::mm::frame_alloc::alloc_physical_page;
 use crate::mm::phys_to_virt;
 use crate::task::ipc::{self, IpcHandle};
@@ -8,12 +9,10 @@ use alloc::vec::Vec;
 use core::cmp::max;
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering;
-use spin::Lazy;
 use spin::Mutex;
 use x86_64::addr::PhysAddr;
 use x86_64::addr::VirtAddr;
-use x86_64::registers::control::Cr3;
-use x86_64::registers::control::Cr3Flags;
+
 use x86_64::structures::paging::Mapper;
 use x86_64::structures::paging::frame::PhysFrame;
 use x86_64::structures::paging::mapper::OffsetPageTable;
@@ -22,31 +21,7 @@ use x86_64::structures::paging::page::Size4KiB;
 use x86_64::structures::paging::page_table::PageTable;
 use x86_64::structures::paging::page_table::PageTableFlags;
 
-#[derive(Default, Copy, Clone, Debug)]
-#[repr(C)]
-pub struct ProcessContext {
-    pub rax: u64,
-    pub rbx: u64,
-    pub rcx: u64,
-    pub rdx: u64,
-    pub rsi: u64,
-    pub rbp: u64,
-    pub rdi: u64,
-    pub r8: u64,
-    pub r9: u64,
-    pub r10: u64,
-    pub r11: u64,
-    pub r12: u64,
-    pub r13: u64,
-    pub r14: u64,
-    pub r15: u64,
-    // InterruptStackFrameValue
-    pub rip: u64,
-    pub cs: u64,
-    pub rflags: u64,
-    pub rsp: u64,
-    pub ss: u64,
-}
+pub use crate::arch::task::ProcessContext;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitReason {
@@ -62,7 +37,7 @@ pub enum ProcessState {
 }
 
 pub struct Process<'a> {
-    pub page_table: OffsetPageTable<'a>,
+    pub page_table: ArchPageTable<'a>,
     pub context: ProcessContext,
     pub fpu_state: [u128; 32],
     pub tm: u64,
@@ -74,8 +49,6 @@ pub struct Process<'a> {
     pub directories: [Option<Arc<Mutex<dyn crate::vfs::VfsDirHandle>>>; 64],
     pub ipc_handles: [Option<IpcHandle>; ipc::IPC_MAX_HANDLES],
 }
-
-pub static ORIGINAL_KERNEL_CR3: Lazy<(PhysFrame, Cr3Flags)> = Lazy::new(Cr3::read);
 
 const FPU_INIT: [u128; 32] = [
     0x037fu128,
@@ -139,7 +112,8 @@ impl Process<'_> {
         let p4t_va = phys_to_virt(p4t_pa);
         let p4t = unsafe { &mut *(p4t_va as *mut PageTable) };
         let kernel_p4t = unsafe {
-            &mut *(phys_to_virt(ORIGINAL_KERNEL_CR3.0.start_address().as_u64()) as *mut PageTable)
+            &mut *(phys_to_virt(ORIGINAL_KERNEL_ADDRESS_SPACE.0.start_address().as_u64())
+                as *mut PageTable)
         };
         Self::r_copy(kernel_p4t, p4t, 4, false, false);
 

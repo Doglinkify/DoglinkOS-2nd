@@ -1,5 +1,6 @@
 use core::arch::{asm, global_asm};
 
+use crate::arch::riscv64::task::ProcessContext;
 use crate::println;
 
 const SCAUSE_INTERRUPT_BIT: usize = 1usize << (usize::BITS - 1);
@@ -8,18 +9,19 @@ const SUPERVISOR_SOFTWARE_INTERRUPT: usize = 1;
 const SUPERVISOR_TIMER_INTERRUPT: usize = 5;
 const SUPERVISOR_EXTERNAL_INTERRUPT: usize = 9;
 
-// The trap entry reserves an aligned register-save area on the interrupted
-// kernel stack. RISC-V traps do not switch stacks automatically, so it is
-// currently suitable for the kernel execution context established by Limine.
+// The trap entry reserves a `ProcessContext` on the interrupted kernel stack.
+// RISC-V traps do not switch stacks automatically, so it is currently suitable
+// only for the kernel execution context established by Limine. Per-task trap
+// stacks are introduced in port step 7.
 global_asm!(
     r#"
     .align 2
     .global riscv64_trap_entry
 riscv64_trap_entry:
-    addi sp, sp, -256
+    addi sp, sp, -272
     sd ra, 0(sp)
     sd t0, 32(sp)
-    addi t0, sp, 256
+    addi t0, sp, 272
     sd t0, 8(sp)
     sd gp, 16(sp)
     sd tp, 24(sp)
@@ -49,6 +51,11 @@ riscv64_trap_entry:
     sd t4, 224(sp)
     sd t5, 232(sp)
     sd t6, 240(sp)
+    csrr t0, sepc
+    sd t0, 256(sp)
+    csrr t0, sstatus
+    sd t0, 264(sp)
+    mv a0, sp
     call riscv64_trap_handler
     ld ra, 0(sp)
     ld gp, 16(sp)
@@ -79,6 +86,10 @@ riscv64_trap_entry:
     ld t4, 224(sp)
     ld t5, 232(sp)
     ld t6, 240(sp)
+    ld t0, 256(sp)
+    csrw sepc, t0
+    ld t0, 264(sp)
+    csrw sstatus, t0
     ld t0, 32(sp)
     ld sp, 8(sp)
     sret
@@ -121,17 +132,14 @@ pub fn enable() {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn riscv64_trap_handler() {
+extern "C" fn riscv64_trap_handler(frame: &mut ProcessContext) {
     let scause: usize;
-    let sepc: usize;
     let stval: usize;
     unsafe {
         asm!(
             "csrr {scause}, scause",
-            "csrr {sepc}, sepc",
             "csrr {stval}, stval",
             scause = out(reg) scause,
-            sepc = out(reg) sepc,
             stval = out(reg) stval,
             options(nostack, nomem),
         );
@@ -156,6 +164,25 @@ extern "C" fn riscv64_trap_handler() {
         return;
     }
 
-    println!("[ERROR] interrupt: RISC-V exception {code} at {sepc:#x}, stval {stval:#x}");
+    if code == crate::arch::riscv64::syscall::USER_ECALL_EXCEPTION {
+        crate::arch::riscv64::syscall::dispatch_user_ecall(frame, dispatch_user_syscall);
+        return;
+    }
+
+    println!(
+        "[ERROR] interrupt: RISC-V exception {code} at {:#x}, stval {stval:#x}",
+        frame.sepc
+    );
     crate::arch::halt();
+}
+
+fn dispatch_user_syscall(args: &mut crate::arch::riscv64::syscall::LogicalSyscallFrame) {
+    // The shared task dispatcher is deliberately not compiled for RISC-V until
+    // port step 8. Keeping the adapter callable now lets its ABI and trap-return
+    // behavior be tested independently.
+    println!(
+        "[WARN] syscall: RISC-V syscall {} before task support",
+        args.rax
+    );
+    args.rcx = u64::MAX;
 }

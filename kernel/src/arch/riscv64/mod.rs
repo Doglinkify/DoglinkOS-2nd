@@ -6,6 +6,7 @@ pub mod interrupt;
 pub mod memory;
 pub mod pci;
 pub mod platform_interrupts;
+pub mod syscall;
 pub mod task;
 pub mod uart;
 

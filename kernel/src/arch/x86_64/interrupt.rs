@@ -20,7 +20,7 @@ pub static IDT: Lazy<InterruptDescriptorTable> = Lazy::new(|| {
     // xHCI event parsing remains in the non-interrupt polling path.
     temp[XHCI_MSI_VECTOR].set_handler_fn(xhci_handler);
     temp[0x80]
-        .set_handler_fn(crate::task::syscall::syscall_handler)
+        .set_handler_fn(crate::arch::x86_64::syscall::syscall_handler)
         .set_privilege_level(PrivilegeLevel::Ring3);
     temp.page_fault.set_handler_fn(handler5);
     temp.general_protection_fault.set_handler_fn(handler6);

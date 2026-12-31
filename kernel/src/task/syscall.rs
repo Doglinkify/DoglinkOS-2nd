@@ -1,128 +1,66 @@
-use crate::blockdev::partition::ahci::AhciPartition;
-use crate::blockdev::partition::nvme::NvmePartition;
-use crate::blockdev::partition::usb::UsbPartition;
 use crate::println;
-
-use crate::task::process::ProcessContext as SyscallStackFrame;
 use crate::vfs::SeekFrom;
-use crate::vfs::mount;
 use core::sync::atomic::Ordering;
-use x86_64::structures::gdt::SegmentSelector;
 
-const NUM_SYSCALLS: usize = 23;
-
-const SYSCALL_TABLE: [fn(&mut SyscallStackFrame); NUM_SYSCALLS] = [
-    sys_test,
-    sys_write,
-    sys_fork,
-    sys_exec,
-    sys_exit,
-    sys_read,
-    sys_setfsbase,
-    sys_brk,
-    sys_waitpid,
-    sys_getpid,
-    sys_getticks,
-    sys_info,
-    sys_open,
-    sys_read2,
-    sys_seek,
-    sys_close,
-    sys_remove,
-    sys_mount,
-    sys_opendir,
-    sys_getdents,
-    sys_closedir,
-    sys_ipc,
-    sys_read3,
-];
-
-/// Dispatch a syscall after architecture-specific entry code has populated the
-/// logical syscall register frame.
-pub fn dispatch(args: &mut SyscallStackFrame) {
-    let call_num = args.rax as usize;
-    if call_num < NUM_SYSCALLS {
-        if call_num == 4 {
-            // sys_exit will free the current page table, so switch to original kernel page table.
-            crate::arch::task::activate_original_kernel_address_space();
-        }
-        SYSCALL_TABLE[call_num](args);
-        // sys_exit will call schedule() to load another page table, so we don't need to load it here.
-    } else {
-        println!("[WARN] task/syscall: syscall {} not present", call_num);
-    }
-}
-
-pub fn sys_test(_: &mut SyscallStackFrame) {
+pub fn sys_test() {
     println!("test syscall");
 }
-
-pub fn sys_write(args: &mut SyscallStackFrame) {
-    let (fd, ptr, size) = (args.rdi, args.rsi, args.rcx);
-    // println!("[DEBUG] sys_write: to {fd} ptr 0x{ptr:x} size {size}");
+pub fn sys_write(fd: usize, ptr: *const u8, len: usize) {
     let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
     let mut tasks = crate::task::process::TASKS.lock();
-    let task = tasks[current].as_mut().unwrap();
-    let _ = task.files[fd as usize].as_ref().map(|file| {
+    if let Some(file) = tasks[current].as_mut().unwrap().files[fd].as_ref() {
         file.lock()
-            .write_all(unsafe { core::slice::from_raw_parts(ptr as *const u8, size as usize) })
-    });
-}
-
-pub fn sys_fork(args: &mut SyscallStackFrame) {
-    super::process::do_fork(args);
-}
-
-pub fn sys_exec(args: &mut SyscallStackFrame) {
-    super::process::do_exec(args);
-}
-
-pub fn sys_exit(args: &mut SyscallStackFrame) {
-    super::process::do_exit(args);
-}
-
-pub fn sys_read(args: &mut SyscallStackFrame) {
-    let res = crate::stdio::read_stdin().unwrap_or(0xff);
-    args.rcx = res as u64;
-}
-
-pub fn sys_setfsbase(args: &mut SyscallStackFrame) {
-    use x86_64::VirtAddr;
-    x86_64::registers::model_specific::FsBase::write(VirtAddr::new(args.rdi));
-}
-
-pub fn sys_brk(args: &mut SyscallStackFrame) {
-    let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
-    let mut tasks = crate::task::process::TASKS.lock();
-    let task = tasks[current].as_mut().unwrap();
-    args.rsi = task.brk;
-    let tmp = args.rdi;
-    if tmp != 0 {
-        task.brk = tmp;
+            .write_all(unsafe { core::slice::from_raw_parts(ptr, len) });
     }
 }
-
-pub fn sys_waitpid(args: &mut SyscallStackFrame) {
-    crate::task::sched::block_current(
-        args,
-        crate::task::process::WaitReason::WaitPid(args.rdi as usize),
-    );
+pub fn sys_fork(context: &mut crate::arch::task::ProcessContext) {
+    crate::task::process::do_fork(context);
 }
-
-pub fn sys_getpid(args: &mut SyscallStackFrame) {
-    args.rcx = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed) as u64;
+pub fn sys_exec(context: &mut crate::arch::task::ProcessContext, ptr: *const u8, len: usize) {
+    crate::task::process::do_exec(context, ptr, len);
 }
-
-pub fn sys_getticks(args: &mut SyscallStackFrame) {
-    args.rcx = crate::task::sched::TOTAL_TICKS.load(Ordering::Relaxed) as u64;
+pub fn sys_exit(context: &mut crate::arch::task::ProcessContext) {
+    crate::task::process::do_exit(context);
 }
-
-pub fn sys_info(args: &mut SyscallStackFrame) {
-    args.rcx = match args.rdi {
+pub fn sys_read() -> u64 {
+    crate::stdio::read_stdin().unwrap_or(0xff) as u64
+}
+pub fn sys_setfsbase(value: u64) {
+    crate::arch::task::set_tls(value);
+}
+pub fn sys_brk(value: u64) -> u64 {
+    let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
+    let mut tasks = crate::task::process::TASKS.lock();
+    let task = tasks[current].as_mut().unwrap();
+    let old = task.brk;
+    #[cfg(target_arch = "riscv64")]
+    if value != 0 {
+        if !task.page_table.grow_heap(old, value) {
+            return u64::MAX;
+        }
+        task.brk = value;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if value != 0 {
+        task.brk = value;
+    }
+    old
+}
+pub fn sys_waitpid(context: &mut crate::arch::task::ProcessContext, pid: usize) {
+    crate::task::sched::block_current(context, crate::task::process::WaitReason::WaitPid(pid));
+}
+pub fn sys_getpid() -> u64 {
+    crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed) as u64
+}
+pub fn sys_getticks() -> u64 {
+    crate::task::sched::TOTAL_TICKS.load(Ordering::Relaxed) as u64
+}
+pub fn sys_info(query: u64) -> u64 {
+    match query {
         0 => crate::console::TERMINAL.lock().columns() as u64,
         1 => crate::console::TERMINAL.lock().rows() as u64,
-        2 => crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed) as u64,
-        3 => crate::task::sched::TOTAL_TICKS.load(Ordering::Relaxed) as u64,
+        2 => sys_getpid(),
+        3 => sys_getticks(),
         4 => {
             crate::console::ECHO_FLAG.store(false, Ordering::Relaxed);
             0
@@ -135,178 +73,107 @@ pub fn sys_info(args: &mut SyscallStackFrame) {
         7 => crate::console::FRAMEBUFFER.height as u64,
         8 => crate::console::FRAMEBUFFER.addr as u64,
         9 => crate::console::FRAMEBUFFER.pitch as u64,
-        10 => {
-            let pid = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed) as u64;
-            if pid == 0 {
-                // only PID 0 is allowed to get back to ring 0
-                args.cs = SegmentSelector::new(1, x86_64::PrivilegeLevel::Ring0).0 as u64;
-                args.ss = SegmentSelector::new(2, x86_64::PrivilegeLevel::Ring0).0 as u64;
-                0
-            } else {
-                u64::MAX
-            }
-        }
         _ => u64::MAX,
-    };
+    }
 }
-
-pub fn sys_open(args: &mut SyscallStackFrame) {
-    let path = unsafe { core::str::from_raw_parts(args.rdi as *const u8, args.rcx as usize) };
-    let do_create = args.r10 != 0;
-    let tmp = if do_create {
+pub fn sys_open(ptr: *const u8, len: usize, create: bool) -> u64 {
+    let path = unsafe { core::str::from_utf8(core::slice::from_raw_parts(ptr, len)).unwrap() };
+    let file = if create {
         crate::vfs::create_file_or_open_existing(path).ok()
     } else {
         crate::vfs::get_file(path).ok()
     };
-    if let Some(file) = tmp {
-        let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
-        let mut tasks = crate::task::process::TASKS.lock();
-        let task = tasks[current].as_mut().unwrap();
-        if let Some((res, _)) = task.files.iter().enumerate().find(|x| x.1.is_none()) {
-            task.files[res] = Some(file);
-            args.rsi = res as u64;
-        } else {
-            args.rsi = u64::MAX;
-        }
-    } else {
-        args.rsi = u64::MAX;
-    }
-}
-
-pub fn sys_read2(args: &mut SyscallStackFrame) {
-    let buf = unsafe { core::slice::from_raw_parts_mut(args.rdi as *mut u8, args.rcx as usize) };
     let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
     let mut tasks = crate::task::process::TASKS.lock();
     let task = tasks[current].as_mut().unwrap();
-    task.files[args.rsi as usize]
+    if let Some(file) = file {
+        if let Some((slot, _)) = task.files.iter().enumerate().find(|(_, x)| x.is_none()) {
+            task.files[slot] = Some(file);
+            return slot as u64;
+        }
+    }
+    u64::MAX
+}
+pub fn sys_read2(fd: usize, ptr: *mut u8, len: usize) {
+    let buf = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
+    let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
+    let tasks = crate::task::process::TASKS.lock();
+    tasks[current].as_ref().unwrap().files[fd]
         .as_ref()
         .unwrap()
         .lock()
         .read_exact(buf);
 }
-
-pub fn sys_read3(args: &mut SyscallStackFrame) {
-    let buf = unsafe { core::slice::from_raw_parts_mut(args.rdi as *mut u8, args.rcx as usize) };
+pub fn sys_read3(fd: usize, ptr: *mut u8, len: usize) -> u64 {
+    let buf = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
     let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
-    let mut tasks = crate::task::process::TASKS.lock();
-    let task = tasks[current].as_mut().unwrap();
-    args.r10 = task.files[args.rsi as usize]
+    let tasks = crate::task::process::TASKS.lock();
+    tasks[current].as_ref().unwrap().files[fd]
         .as_ref()
         .unwrap()
         .lock()
-        .read(buf) as u64;
+        .read(buf) as u64
 }
-
-pub fn sys_seek(args: &mut SyscallStackFrame) {
-    let pos = match args.rdi {
-        0 => SeekFrom::Current(args.rcx.cast_signed() as isize),
-        1 => SeekFrom::End(args.rcx.cast_signed() as isize),
-        2 => SeekFrom::Start(args.rcx as usize),
-        _ => return,
+pub fn sys_seek(fd: usize, whence: usize, offset: u64) -> u64 {
+    let pos = match whence {
+        0 => SeekFrom::Current(offset as isize),
+        1 => SeekFrom::End(offset as isize),
+        2 => SeekFrom::Start(offset as usize),
+        _ => return u64::MAX,
+    };
+    let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
+    let tasks = crate::task::process::TASKS.lock();
+    tasks[current].as_ref().unwrap().files[fd]
+        .as_ref()
+        .unwrap()
+        .lock()
+        .seek(pos) as u64
+}
+pub fn sys_close(fd: usize) {
+    let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
+    crate::task::process::TASKS.lock()[current]
+        .as_mut()
+        .unwrap()
+        .files[fd] = None;
+}
+pub fn sys_remove(ptr: *const u8, len: usize) {
+    crate::vfs::remove_file(unsafe {
+        core::str::from_utf8(core::slice::from_raw_parts(ptr, len)).unwrap()
+    });
+}
+pub fn sys_opendir(ptr: *const u8, len: usize) -> u64 {
+    let path = unsafe { core::str::from_utf8(core::slice::from_raw_parts(ptr, len)).unwrap() };
+    let Some(dir) = crate::vfs::get_directory(path).ok() else {
+        return u64::MAX;
     };
     let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
     let mut tasks = crate::task::process::TASKS.lock();
     let task = tasks[current].as_mut().unwrap();
-    args.r10 = task.files[args.rsi as usize]
-        .as_ref()
-        .unwrap()
-        .lock()
-        .seek(pos) as u64;
-}
-
-pub fn sys_close(args: &mut SyscallStackFrame) {
-    let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
-    let mut tasks = crate::task::process::TASKS.lock();
-    let task = tasks[current].as_mut().unwrap();
-    task.files[args.rsi as usize] = None;
-}
-
-pub fn sys_remove(args: &mut SyscallStackFrame) {
-    let path = unsafe { core::str::from_raw_parts(args.rdi as *const u8, args.rcx as usize) };
-    crate::vfs::remove_file(path);
-}
-
-pub fn sys_mount(args: &mut SyscallStackFrame) {
-    let mountpoint = unsafe { core::str::from_raw_parts(args.rdi as *const u8, args.rcx as usize) };
-    match args.rsi {
-        0 => {
-            // 0 for AHCI
-            let block_device = crate::blockdev::ahci::AHCI.iter().nth(args.rdx as usize);
-            if let Some(block_device) = block_device
-                && let Ok(partition) = AhciPartition::new(block_device, args.r9 as usize)
-                && mount(Some(partition), mountpoint, crate::vfs::get_fat_fs).is_ok()
-            {
-                args.r10 = 0;
-            } else {
-                args.r10 = u64::MAX;
-            }
-        }
-        1 => {
-            let block_device = crate::blockdev::nvme::NVME
-                .iter()
-                .nth(args.rdx as usize)
-                .and_then(|device| device.into_iter().next());
-            if let Some(block_device) = block_device
-                && let Ok(partition) = NvmePartition::new(block_device, args.r9 as usize)
-                && mount(Some(partition), mountpoint, crate::vfs::get_fat_fs).is_ok()
-            {
-                args.r10 = 0;
-            } else {
-                args.r10 = u64::MAX;
-            }
-        }
-        2 => {
-            let block_device = crate::blockdev::usb::UsbBlockDevice::open(args.rdx as usize);
-            if let Some(block_device) = block_device
-                && let Ok(partition) = UsbPartition::new(block_device, args.r9 as usize)
-                && mount(Some(partition), mountpoint, crate::vfs::get_fat_fs).is_ok()
-            {
-                args.r10 = 0;
-            } else {
-                args.r10 = u64::MAX;
-            }
-        }
-        _ => args.r10 = u64::MAX,
-    }
-}
-
-pub fn sys_opendir(args: &mut SyscallStackFrame) {
-    let path = unsafe { core::str::from_raw_parts(args.rdi as *const u8, args.rcx as usize) };
-    if let Ok(directory) = crate::vfs::get_directory(path) {
-        let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
-        let mut tasks = crate::task::process::TASKS.lock();
-        let task = tasks[current].as_mut().unwrap();
-        if let Some((res, _)) = task.directories.iter().enumerate().find(|x| x.1.is_none()) {
-            task.directories[res] = Some(directory);
-            args.rsi = res as u64;
-        } else {
-            args.rsi = u64::MAX;
-        }
+    if let Some((slot, _)) = task
+        .directories
+        .iter()
+        .enumerate()
+        .find(|(_, x)| x.is_none())
+    {
+        task.directories[slot] = Some(dir);
+        slot as u64
     } else {
-        args.rsi = u64::MAX;
+        u64::MAX
     }
 }
-
-pub fn sys_getdents(args: &mut SyscallStackFrame) {
+pub fn sys_getdents(fd: usize, ptr: *mut crate::vfs::DirEntry, len: usize) -> u64 {
+    let buf = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
     let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
-    let mut tasks = crate::task::process::TASKS.lock();
-    let task = tasks[current].as_mut().unwrap();
-    let buf = unsafe {
-        core::slice::from_raw_parts_mut(args.rdi as *mut crate::vfs::DirEntry, args.rcx as usize)
-    };
-    args.r10 = task.directories[args.rsi as usize]
+    let tasks = crate::task::process::TASKS.lock();
+    tasks[current].as_ref().unwrap().directories[fd]
         .as_ref()
-        .map(|dir| dir.lock().getdents(buf) as u64)
-        .unwrap_or(u64::MAX);
+        .map(|x| x.lock().getdents(buf) as u64)
+        .unwrap_or(u64::MAX)
 }
-
-pub fn sys_closedir(args: &mut SyscallStackFrame) {
+pub fn sys_closedir(fd: usize) {
     let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
-    let mut tasks = crate::task::process::TASKS.lock();
-    let task = tasks[current].as_mut().unwrap();
-    task.directories[args.rsi as usize] = None;
-}
-
-pub fn sys_ipc(args: &mut SyscallStackFrame) {
-    crate::task::ipc::syscall(args);
+    crate::task::process::TASKS.lock()[current]
+        .as_mut()
+        .unwrap()
+        .directories[fd] = None;
 }

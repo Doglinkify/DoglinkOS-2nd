@@ -9,11 +9,8 @@ struct NicDevice {
 
 impl NicDevice {
     pub fn new(idx: usize) -> Result<Self, ()> {
-        if idx < crate::net::NICS.lock().len() {
-            Ok(Self { idx })
-        } else {
-            Err(())
-        }
+        let _ = idx;
+        Err(())
     }
 }
 
@@ -23,27 +20,8 @@ impl VfsFile for NicDevice {
     }
 
     fn read(&mut self, buf: &mut [u8]) -> usize {
-        let mut nics = crate::net::NICS.lock();
-        let nic = &mut nics[self.idx];
-
-        // reject buffers smaller than a largest ethernet frame
-        if buf.len() < 1518 {
-            0
-        } else {
-            if let Ok(frame) = nic.pop_frame() {
-                buf[..frame.len()].copy_from_slice(&frame);
-                frame.len()
-            } else {
-                nic.poll();
-                if let Ok(frame) = nic.pop_frame() {
-                    buf[..frame.len()].copy_from_slice(&frame);
-                    frame.len()
-                } else {
-                    // call nic.poll() at most once per read() call
-                    0
-                }
-            }
-        }
+        let _ = (self.idx, buf);
+        0
     }
 
     fn write(&mut self, _buf: &[u8]) -> usize {

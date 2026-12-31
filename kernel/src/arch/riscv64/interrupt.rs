@@ -9,20 +9,23 @@ const SUPERVISOR_SOFTWARE_INTERRUPT: usize = 1;
 const SUPERVISOR_TIMER_INTERRUPT: usize = 5;
 const SUPERVISOR_EXTERNAL_INTERRUPT: usize = 9;
 
-// The trap entry reserves a `ProcessContext` on the interrupted kernel stack.
-// RISC-V traps do not switch stacks automatically, so it is currently suitable
-// only for the kernel execution context established by Limine. Per-task trap
-// stacks are introduced in port step 7.
+// sscratch is zero in supervisor code and holds the trap stack top in user code.
 global_asm!(
     r#"
     .align 2
     .global riscv64_trap_entry
 riscv64_trap_entry:
+    csrrw sp, sscratch, sp
+    bnez sp, 1f
+    # S -> S: recover the interrupted supervisor stack.
+    csrr sp, sscratch
+1:
+    # User contexts retain SUM so the supervisor can access its HHDM stack.
     addi sp, sp, -272
-    sd ra, 0(sp)
     sd t0, 32(sp)
-    addi t0, sp, 272
+    csrrw t0, sscratch, zero
     sd t0, 8(sp)
+    sd ra, 0(sp)
     sd gp, 16(sp)
     sd tp, 24(sp)
     sd t1, 40(sp)
@@ -108,6 +111,7 @@ pub fn init() {
         asm!(
             "csrc sstatus, {interrupt_enable}",
             "csrw stvec, {entry}",
+            "csrw sscratch, zero",
             "csrs sie, {sources}",
             entry = in(reg) riscv64_trap_entry as *const () as usize,
             sources = in(reg) (1usize << SUPERVISOR_SOFTWARE_INTERRUPT)
@@ -149,7 +153,7 @@ extern "C" fn riscv64_trap_handler(frame: &mut ProcessContext) {
     if scause & SCAUSE_INTERRUPT_BIT != 0 {
         match code {
             SUPERVISOR_TIMER_INTERRUPT => {
-                crate::arch::platform_interrupts::handle_timer_interrupt()
+                crate::arch::platform_interrupts::handle_timer_interrupt(frame)
             }
             SUPERVISOR_EXTERNAL_INTERRUPT => {
                 crate::arch::platform_interrupts::handle_external_interrupt()
@@ -161,11 +165,13 @@ extern "C" fn riscv64_trap_handler(frame: &mut ProcessContext) {
                 };
             }
         }
+        sync_current_trap_stack(frame);
         return;
     }
 
     if code == crate::arch::riscv64::syscall::USER_ECALL_EXCEPTION {
-        crate::arch::riscv64::syscall::dispatch_user_ecall(frame, dispatch_user_syscall);
+        crate::arch::riscv64::syscall::dispatch_user_ecall(frame);
+        sync_current_trap_stack(frame);
         return;
     }
 
@@ -176,13 +182,19 @@ extern "C" fn riscv64_trap_handler(frame: &mut ProcessContext) {
     crate::arch::halt();
 }
 
-fn dispatch_user_syscall(args: &mut crate::arch::riscv64::syscall::LogicalSyscallFrame) {
-    // The shared task dispatcher is deliberately not compiled for RISC-V until
-    // port step 8. Keeping the adapter callable now lets its ABI and trap-return
-    // behavior be tested independently.
-    println!(
-        "[WARN] syscall: RISC-V syscall {} before task support",
-        args.rax
-    );
-    args.rcx = u64::MAX;
+fn sync_current_trap_stack(frame: &ProcessContext) {
+    if frame.sstatus & (1 << 8) != 0 {
+        return;
+    }
+    let tasks = crate::task::process::TASKS.lock();
+    let current = crate::task::sched::CURRENT_TASK_ID.load(core::sync::atomic::Ordering::Relaxed);
+    if let Some(task) = tasks.get(current).and_then(Option::as_ref) {
+        unsafe {
+            asm!(
+                "csrw sscratch, {stack}",
+                stack = in(reg) task.trap_stack_top,
+                options(nostack, nomem),
+            );
+        }
+    }
 }

@@ -288,6 +288,7 @@ fn linux_key_to_set1(code: u16) -> Option<u8> {
         1 => 0x01,
         2..=10 => (code - 2) as u8 + 0x02,
         11 => 0x0b,
+        12 => 0x0c,
         14 => 0x0e,
         15 => 0x0f,
         16..=25 => {

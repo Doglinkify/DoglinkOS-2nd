@@ -1,6 +1,6 @@
 use anyhow::{Context, ensure};
 use argh::FromArgs;
-use builder::{ImageBuilder, build_usb_storage_image};
+use builder::{FatBuilder, ImageBuilder, build_usb_storage_image};
 use ovmf_prebuilt::{Arch, FileType, Prebuilt, Source};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,12 @@ struct Args {
     #[argh(switch, short = 'b')]
     #[argh(description = "boot the constructed image")]
     boot: bool,
+
+    #[argh(switch)]
+    #[argh(
+        description = "boot without a display and use stdin/stdout for the guest serial console"
+    )]
+    headless: bool,
 
     #[argh(option)]
     #[argh(description = "device tree blob to package instead of dumping one from QEMU")]
@@ -53,8 +59,34 @@ struct Args {
 fn main() -> anyhow::Result<()> {
     let args: Args = argh::from_env();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let kernel = Path::new(env!("CARGO_BIN_FILE_DOGLINKOS_2ND"));
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let initrd = workspace.join("initrd-riscv64.img");
+    FatBuilder::create(
+        BTreeMap::from([
+            (
+                "/sbin/doglinked",
+                PathBuf::from(env!("CARGO_BIN_FILE_DOGLINKED")),
+            ),
+            (
+                "/bin/exiter",
+                PathBuf::from(env!("CARGO_BIN_FILE_INFINITE_LOOP")),
+            ),
+            (
+                "/bin/ipc-demo",
+                PathBuf::from(env!("CARGO_BIN_FILE_IPC_DEMO")),
+            ),
+            (
+                "/bin/imgview",
+                PathBuf::from(env!("CARGO_BIN_FILE_IMGVIEW")),
+            ),
+            ("/bin/upppd", PathBuf::from(env!("CARGO_BIN_FILE_UPPPD"))),
+            ("/res/test2.png", workspace.join("builder/assets/test2.png")),
+        ]),
+        &initrd,
+    )
+    .context("failed to build RISC-V initrd")?;
+    println!("Created RISC-V initrd at {}", initrd.display());
     let image = workspace.join("DoglinkOS-2nd-riscv64.img");
     let generated_dtb = workspace.join("DoglinkOS-2nd-riscv64.dtb");
     let usb_storage_path = args
@@ -93,6 +125,7 @@ fn main() -> anyhow::Result<()> {
         ("kernel", kernel.to_path_buf()),
         ("efi/boot/bootriscv64.efi", assets.join("BOOTRISCV64.EFI")),
         ("limine.conf", limine_config),
+        ("initrd.img", initrd),
     ]);
     if !args.acpi_off {
         let dtb = match args.dtb {
@@ -115,6 +148,7 @@ fn main() -> anyhow::Result<()> {
     if args.boot {
         boot(
             &image,
+            args.headless,
             args.acpi_off,
             args.ahci,
             args.nvme,
@@ -168,6 +202,7 @@ fn dump_dtb(output: &Path) -> anyhow::Result<PathBuf> {
 
 fn boot(
     image: &Path,
+    headless: bool,
     acpi_off: bool,
     ahci: bool,
     nvme: bool,
@@ -210,7 +245,7 @@ fn boot(
         "-device",
         "virtio-keyboard-device",
         "-serial",
-        "mon:stdio",
+        if headless { "stdio" } else { "mon:stdio" },
         "-drive",
     ])
     .arg(code_drive)
@@ -218,6 +253,9 @@ fn boot(
     .arg(vars_drive)
     .args(["-drive"])
     .arg(disk_drive);
+    if headless {
+        qemu.args(["-display", "none", "-monitor", "none"]);
+    }
     if ahci {
         qemu.args([
             "-device",

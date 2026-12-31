@@ -62,9 +62,12 @@ pub fn init() {
     );
 }
 
-pub fn handle_timer_interrupt() {
-    crate::print!(".");
+pub fn handle_timer_interrupt(context: &mut crate::arch::task::ProcessContext) {
     rearm_timer();
+    crate::task::sched::TOTAL_TICKS.fetch_add(1, Ordering::Relaxed);
+    if context.sstatus & (1 << 8) == 0 {
+        crate::task::sched::schedule(context, false);
+    }
 }
 
 pub fn handle_external_interrupt() {

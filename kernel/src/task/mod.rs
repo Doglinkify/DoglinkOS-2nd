@@ -11,6 +11,7 @@ pub fn init() {
         } else {
             tasks[0] = Some(self::process::Process::task_0());
         }
+        crate::arch::task::prepare_task_0_bootstrap(&mut tasks[0].as_mut().unwrap());
         crate::arch::task::activate_address_space(&tasks[0].as_ref().unwrap().page_table);
     }
     crate::arch::task::enter_task_0()

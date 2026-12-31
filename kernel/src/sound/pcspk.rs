@@ -1,5 +1,6 @@
 use x86_64::instructions::port::{PortReadOnly, PortWriteOnly};
 
+#[allow(dead_code)]
 pub(crate) fn play_sound(freq: u32) {
     let div = 1193180 / freq;
     unsafe {
@@ -13,6 +14,7 @@ pub(crate) fn play_sound(freq: u32) {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn stop_sound() {
     let tmp: u8 = unsafe { PortReadOnly::new(0x61).read() };
     unsafe { PortWriteOnly::new(0x61).write(tmp & 0xfc) };

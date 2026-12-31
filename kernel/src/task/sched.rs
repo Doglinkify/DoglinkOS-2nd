@@ -27,6 +27,7 @@ pub fn switch_to(
     crate::arch::task::switch_context(context, next, current_process_exited);
 }
 
+#[cfg(target_arch = "x86_64")]
 pub(crate) extern "C" fn timer(context: *mut super::process::ProcessContext) {
     crate::apic::local::eoi();
     x86_64::instructions::interrupts::disable();
@@ -72,6 +73,17 @@ pub fn schedule(context: &mut super::process::ProcessContext, current_process_ex
             {
                 max_tid = Some(tid);
                 break;
+            }
+        }
+        #[cfg(target_arch = "riscv64")]
+        if max_tid.is_none() && !current_process_exited {
+            let current = CURRENT_TASK_ID.load(Ordering::Relaxed);
+            if tasks[current]
+                .as_ref()
+                .is_some_and(|task| matches!(task.state, ProcessState::Runnable))
+            {
+                tasks[current].as_mut().unwrap().tm -= 1;
+                return;
             }
         }
         if max_tid.is_none() {

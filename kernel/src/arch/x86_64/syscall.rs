@@ -1,53 +1,56 @@
 use crate::task::process::ProcessContext;
-use core::arch::naked_asm;
 use x86_64::structures::idt::InterruptStackFrame;
 
-/// `int 0x80` entry point for the existing x86 syscall ABI.
-///
-/// The push order is the `ProcessContext` layout. Keep it in sync with that
-/// `#[repr(C)]` frame: syscall business logic consumes this logical layout,
-/// while other architectures translate their trap frame before dispatching.
 #[unsafe(naked)]
 pub extern "x86-interrupt" fn syscall_handler(_: InterruptStackFrame) {
-    naked_asm!(
-        "push r15",
-        "push r14",
-        "push r13",
-        "push r12",
-        "push r11",
-        "push r10",
-        "push r9",
-        "push r8",
-        "push rdi",
-        "push rbp",
-        "push rsi",
-        "push rdx",
-        "push rcx",
-        "push rbx",
-        "push rax",
-        "mov rdi, rsp",
-        "call {}",
-        "pop rax",
-        "pop rbx",
-        "pop rcx",
-        "pop rdx",
-        "pop rsi",
-        "pop rbp",
-        "pop rdi",
-        "pop r8",
-        "pop r9",
-        "pop r10",
-        "pop r11",
-        "pop r12",
-        "pop r13",
-        "pop r14",
-        "pop r15",
-        "iretq",
-        sym do_syscall,
-    )
+    core::arch::naked_asm!("push r15","push r14","push r13","push r12","push r11","push r10","push r9","push r8","push rdi","push rbp","push rsi","push rdx","push rcx","push rbx","push rax","mov rdi, rsp","call {}","pop rax","pop rbx","pop rcx","pop rdx","pop rsi","pop rbp","pop rdi","pop r8","pop r9","pop r10","pop r11","pop r12","pop r13","pop r14","pop r15","iretq",sym do_syscall);
 }
 
-unsafe extern "C" fn do_syscall(args: *mut ProcessContext) {
-    // The interrupt entry always passes the current kernel stack frame.
-    crate::task::syscall::dispatch(unsafe { &mut *args });
+unsafe extern "C" fn do_syscall(context: *mut ProcessContext) {
+    let c = unsafe { &mut *context };
+    match c.rax as usize {
+        0 => crate::task::syscall::sys_test(),
+        1 => crate::task::syscall::sys_write(c.rdi as usize, c.rsi as *const u8, c.rcx as usize),
+        2 => crate::task::syscall::sys_fork(c),
+        3 => crate::task::syscall::sys_exec(c, c.rdi as *const u8, c.rcx as usize),
+        4 => crate::task::syscall::sys_exit(c),
+        5 => c.rcx = crate::task::syscall::sys_read(),
+        6 => crate::task::syscall::sys_setfsbase(c.rdi),
+        7 => c.rsi = crate::task::syscall::sys_brk(c.rdi),
+        8 => crate::task::syscall::sys_waitpid(c, c.rdi as usize),
+        9 => c.rcx = crate::task::syscall::sys_getpid(),
+        10 => c.rcx = crate::task::syscall::sys_getticks(),
+        11 => {
+            if c.rdi == 10
+                && crate::task::sched::CURRENT_TASK_ID.load(core::sync::atomic::Ordering::Relaxed)
+                    == 0
+            {
+                c.cs =
+                    x86_64::structures::gdt::SegmentSelector::new(1, x86_64::PrivilegeLevel::Ring0)
+                        .0 as u64;
+                c.ss =
+                    x86_64::structures::gdt::SegmentSelector::new(2, x86_64::PrivilegeLevel::Ring0)
+                        .0 as u64;
+            }
+            c.rcx = crate::task::syscall::sys_info(c.rdi)
+        }
+        12 => {
+            c.rsi = crate::task::syscall::sys_open(c.rdi as *const u8, c.rcx as usize, c.r10 != 0)
+        }
+        13 => crate::task::syscall::sys_read2(c.rsi as usize, c.rdi as *mut u8, c.rcx as usize),
+        14 => c.r10 = crate::task::syscall::sys_seek(c.rsi as usize, c.rdi as usize, c.rcx),
+        15 => crate::task::syscall::sys_close(c.rsi as usize),
+        16 => crate::task::syscall::sys_remove(c.rdi as *const u8, c.rcx as usize),
+        18 => c.rsi = crate::task::syscall::sys_opendir(c.rdi as *const u8, c.rcx as usize),
+        19 => {
+            c.r10 =
+                crate::task::syscall::sys_getdents(c.rsi as usize, c.rdi as *mut _, c.rcx as usize)
+        }
+        20 => crate::task::syscall::sys_closedir(c.rsi as usize),
+        22 => {
+            c.r10 =
+                crate::task::syscall::sys_read3(c.rsi as usize, c.rdi as *mut u8, c.rcx as usize)
+        }
+        _ => crate::println!("[WARN] task/syscall: syscall {} not present", c.rax),
+    }
 }

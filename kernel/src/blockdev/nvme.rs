@@ -133,7 +133,6 @@ impl fatfs::Seek for NvmeBlockDevice {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 impl crate::vfs::VfsFile for NvmeBlockDevice {
     fn size(&mut self) -> usize {
         self.namespace.block_count() as usize * self.namespace.block_size() as usize

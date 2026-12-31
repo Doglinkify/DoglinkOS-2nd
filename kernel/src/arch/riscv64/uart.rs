@@ -7,9 +7,13 @@ pub fn init() {
     SERIAL_OK.store(true, Ordering::Relaxed);
 }
 
-/// OpenSBI's legacy console interface has no non-blocking input operation.
+/// Poll OpenSBI's legacy console; it returns -1 when no byte is ready.
 pub fn read() -> Option<u8> {
-    None
+    let result: isize;
+    unsafe {
+        core::arch::asm!("ecall", in("a7") 2usize, lateout("a0") result, options(nostack));
+    }
+    u8::try_from(result).ok()
 }
 
 /// Blocking write through OpenSBI's legacy console extension.
@@ -17,7 +21,7 @@ pub fn write(byte: u8) {
     unsafe {
         core::arch::asm!(
             "ecall",
-            in("a0") byte as usize,
+            inlateout("a0") byte as usize => _,
             in("a7") 1usize,
             options(nostack),
         );

@@ -64,7 +64,6 @@ impl fatfs::Seek for AhciBlockDevice {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 impl crate::vfs::VfsFile for AhciBlockDevice {
     fn size(&mut self) -> usize {
         self.identify.block_count as usize * 512

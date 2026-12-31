@@ -8,6 +8,7 @@ use x86_64::registers::segmentation::{CS, DS, ES, SS, Segment, SegmentSelector};
 use x86_64::structures::gdt::{Descriptor, GlobalDescriptorTable};
 use x86_64::structures::paging::frame::PhysFrame;
 use x86_64::structures::paging::mapper::OffsetPageTable;
+use x86_64::structures::paging::{Mapper, Page, PageTable, PageTableFlags, Size4KiB, Translate};
 use x86_64::structures::tss::TaskStateSegment;
 
 #[derive(Default, Copy, Clone, Debug)]
@@ -36,6 +37,117 @@ pub struct ProcessContext {
 }
 
 pub type ArchPageTable<'a> = OffsetPageTable<'a>;
+pub type ArchFpuState = [u128; 32];
+pub type ArchTls = VirtAddr;
+pub fn new_task_0_page_table() -> ArchPageTable<'static> {
+    let pa = crate::mm::frame_alloc::alloc_physical_page().unwrap();
+    let va = crate::mm::phys_to_virt(pa);
+    let table = unsafe { &mut *(va as *mut x86_64::structures::paging::page_table::PageTable) };
+    let kernel = unsafe {
+        &mut *(crate::mm::phys_to_virt(ORIGINAL_KERNEL_ADDRESS_SPACE.0.start_address().as_u64())
+            as *mut x86_64::structures::paging::page_table::PageTable)
+    };
+    for (d, s) in table.iter_mut().zip(kernel.iter()) {
+        *d = s.clone();
+    }
+    unsafe {
+        force_user_accessible(table, 4);
+        OffsetPageTable::new(table, VirtAddr::new_truncate(crate::mm::phys_to_virt(0)))
+    }
+}
+pub fn clone_page_table(_page_table: &mut ArchPageTable<'_>) -> ArchPageTable<'static> {
+    new_task_0_page_table()
+}
+pub fn free_page_table(_page_table: &mut ArchPageTable<'_>, _user_only: bool) {}
+pub fn map_user_page(page_table: &mut ArchPageTable<'_>, va: u64, pa: u64, writable: bool) {
+    let page = Page::<Size4KiB>::containing_address(VirtAddr::new(va));
+    let flags = PageTableFlags::PRESENT
+        | PageTableFlags::USER_ACCESSIBLE
+        | if writable {
+            PageTableFlags::WRITABLE
+        } else {
+            PageTableFlags::empty()
+        };
+    unsafe {
+        page_table
+            .map_to(
+                page,
+                PhysFrame::containing_address(PhysAddr::new(pa)),
+                flags,
+                &mut crate::arch::x86_64::paging::X86FrameAllocator,
+            )
+            .expect("task: unable to map user page")
+            .flush();
+    }
+    crate::mm::frame_alloc::page_incref(pa);
+}
+pub fn prepare_task_0_bootstrap(process: &mut crate::task::process::Process<'_>) {
+    const BOOTSTRAP_PAGE: u64 = 0x1000;
+    let code_pa = crate::mm::frame_alloc::alloc_physical_page().expect("task: bootstrap page");
+    map_user_page(&mut process.page_table, BOOTSTRAP_PAGE, code_pa, true);
+    let stack_pa = crate::mm::frame_alloc::alloc_physical_page().expect("task: bootstrap stack");
+    map_user_page(
+        &mut process.page_table,
+        USER_STACK_TOP - crate::mm::frame_alloc::PAGE_SIZE as u64,
+        stack_pa,
+        true,
+    );
+    // syscall 0 followed by an idle loop, matching the RISC-V bootstrap.
+    let code = [0xb8u8, 0, 0, 0, 0, 0xcd, 0x80, 0xeb, 0xfe];
+    unsafe {
+        core::ptr::write_bytes(
+            crate::mm::phys_to_virt(code_pa) as *mut u8,
+            0,
+            crate::mm::frame_alloc::PAGE_SIZE,
+        );
+        core::ptr::copy_nonoverlapping(
+            code.as_ptr(),
+            crate::mm::phys_to_virt(code_pa) as *mut u8,
+            code.len(),
+        );
+    }
+    process.context = ProcessContext::default();
+    initialize_exec_context(&mut process.context, BOOTSTRAP_PAGE, USER_STACK_TOP - 16);
+}
+pub const USER_STACK_TOP: u64 = (1 << 47) - 4096;
+pub fn allocate_trap_stack() -> u64 {
+    let pa = crate::mm::frame_alloc::find_continuous_mem(4).expect("task: trap stack");
+    crate::mm::phys_to_virt(pa + 4 * crate::mm::frame_alloc::PAGE_SIZE as u64)
+}
+pub fn user_physical_address(page_table: &ArchPageTable<'_>, va: u64) -> Option<u64> {
+    page_table
+        .translate_addr(VirtAddr::new(va))
+        .map(|address| address.as_u64())
+}
+
+unsafe fn force_user_accessible(table: &mut PageTable, level: usize) {
+    for index in 0..512 {
+        let entry = &mut table[index];
+        if entry.is_unused() {
+            continue;
+        }
+        entry.set_flags(entry.flags() | PageTableFlags::USER_ACCESSIBLE);
+        if level > 1 && !entry.flags().contains(PageTableFlags::HUGE_PAGE) {
+            let child = crate::mm::phys_to_virt(entry.addr().as_u64()) as *mut PageTable;
+            unsafe { force_user_accessible(&mut *child, level - 1) };
+        }
+    }
+}
+pub fn initialize_exec_context(context: &mut ProcessContext, entry: u64, stack: u64) {
+    context.rip = entry;
+    context.rsp = stack;
+}
+pub fn set_fork_return(parent: &mut ProcessContext, child: &mut ProcessContext, pid: usize) {
+    parent.rcx = pid as u64;
+    child.rcx = 0;
+}
+pub fn set_tls(value: u64) {
+    FsBase::write(VirtAddr::new(value));
+}
+pub fn set_ring0_return(context: &mut ProcessContext) {
+    context.cs = SegmentSelector::new(1, PrivilegeLevel::Ring0).0 as u64;
+    context.ss = SegmentSelector::new(2, PrivilegeLevel::Ring0).0 as u64;
+}
 pub type OriginalKernelAddressSpace = (PhysFrame, Cr3Flags);
 
 pub static ORIGINAL_KERNEL_ADDRESS_SPACE: Lazy<OriginalKernelAddressSpace> = Lazy::new(Cr3::read);
@@ -118,7 +230,7 @@ pub fn switch_context(context: &mut ProcessContext, next: usize, current_process
     if !current_process_exited {
         let cur = tasks[current].as_mut().unwrap();
         cur.context = *context;
-        cur.fs = FsBase::read();
+        cur.fs = FsBase::read().as_u64();
         unsafe {
             core::arch::x86_64::_fxsave64((&mut cur.fpu_state) as *mut _ as *mut u8);
         }
@@ -129,7 +241,7 @@ pub fn switch_context(context: &mut ProcessContext, next: usize, current_process
 
     let nxt = tasks[next].as_ref().unwrap();
     *context = nxt.context;
-    FsBase::write(nxt.fs);
+    FsBase::write(VirtAddr::new(nxt.fs));
     unsafe {
         core::arch::x86_64::_fxrstor64((&nxt.fpu_state) as *const _ as *const u8);
     }

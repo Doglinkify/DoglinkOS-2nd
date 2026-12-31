@@ -99,7 +99,7 @@ pub static ORIGINAL_KERNEL_ADDRESS_SPACE: Lazy<OriginalKernelAddressSpace> = Laz
 ///
 /// Every task gets a distinct root. Kernel root entries are copied from the
 /// Limine address space; user subtrees are independently allocated and their
-/// leaf frames are reference-counted for fork CoW.
+/// leaf frames are copied on fork until write-fault handling is available.
 pub struct ArchPageTable<'a> {
     root: u64,
     levels: u8,
@@ -118,9 +118,19 @@ impl ArchPageTable<'_> {
         // User VAs occupy the low half of every supported RISC-V canonical
         // layout. Copying only the high half preserves kernel/HHDM mappings
         // without exposing Limine's lower-half mappings to user tasks.
-        unsafe {
-            core::ptr::copy_nonoverlapping(kernel_root.add(256), destination.add(256), 256);
+        for index in 256..512 {
+            let entry = unsafe { *kernel_root.add(index) };
+            if entry & PTE_VALID == 0 {
+                continue;
+            }
+            if is_leaf(entry) {
+                unsafe { *destination.add(index) = task_kernel_leaf(entry) };
+            } else {
+                let child = clone_kernel_subtree(pte_address(entry), levels - 1);
+                unsafe { *destination.add(index) = pte_for_table(child) };
+            }
         }
+
         Self {
             root,
             levels,
@@ -128,13 +138,11 @@ impl ArchPageTable<'_> {
         }
     }
 
-    /// Clone this task's mapping tree. User leaves remain physically shared,
-    /// lose write permission in both mappings, and gain one frame reference.
-    pub fn clone_for_fork(&mut self) -> Self {
+    /// Clone user frames without changing the parent's page permissions.
+    pub fn clone_for_fork(&self) -> ArchPageTable<'static> {
         let root = allocate_table();
-        copy_tree(self.root, root, self.levels, true, false);
-        sfence_vma();
-        Self {
+        copy_tree(self.root, root, self.levels, false);
+        ArchPageTable {
             root,
             levels: self.levels,
             _lifetime: PhantomData,
@@ -172,6 +180,44 @@ impl ArchPageTable<'_> {
         sfence_vma();
     }
 
+    pub fn map_exec_stack(&mut self) {
+        for va in (USER_STACK_BOTTOM..USER_STACK_TOP).step_by(PAGE_SIZE) {
+            let frame = crate::mm::frame_alloc::alloc_physical_page().expect("task: user stack");
+            unsafe { core::ptr::write_bytes(table(frame).cast::<u8>(), 0, PAGE_SIZE) };
+            self.map_user_page(va, frame, true);
+        }
+    }
+
+    pub fn grow_heap(&mut self, old: u64, new: u64) -> bool {
+        if old == 0 || new < old || new > USER_STACK_BOTTOM - PAGE_SIZE as u64 {
+            return false;
+        }
+        let start = old.next_multiple_of(PAGE_SIZE as u64);
+        let end = new.next_multiple_of(PAGE_SIZE as u64);
+        let mut mapped_end = start;
+        for va in (start..end).step_by(PAGE_SIZE) {
+            let Some(frame) = crate::mm::frame_alloc::alloc_physical_page() else {
+                for mapped in (start..mapped_end).step_by(PAGE_SIZE) {
+                    let mut current = self.root;
+                    for level in (1..self.levels).rev() {
+                        current = pte_address(unsafe { *table(current).add(index(mapped, level)) });
+                    }
+                    let entry = unsafe { &mut *table(current).add(index(mapped, 0)) };
+                    let physical = pte_address(*entry);
+                    *entry = 0;
+                    sfence_vma();
+                    crate::mm::frame_alloc::page_decref(physical);
+                    crate::mm::frame_alloc::dealloc_physical_page(physical);
+                }
+                return false;
+            };
+            unsafe { core::ptr::write_bytes(table(frame).cast::<u8>(), 0, PAGE_SIZE) };
+            self.map_user_page(va, frame, true);
+            mapped_end = va + PAGE_SIZE as u64;
+        }
+        true
+    }
+
     /// Drop user mappings while keeping the kernel half of the private root.
     pub fn free_user_mappings(&mut self) {
         free_tree(self.root, self.levels, true, false);
@@ -188,9 +234,167 @@ impl ArchPageTable<'_> {
     pub fn root_physical_address(&self) -> u64 {
         self.root
     }
+
+    pub fn physical_address(&self, virtual_address: u64) -> Option<u64> {
+        if !is_user_address(virtual_address, self.levels) {
+            return None;
+        }
+        let mut current = self.root;
+        for level in (1..self.levels).rev() {
+            let entry = unsafe { *table(current).add(index(virtual_address, level)) };
+            if entry & PTE_VALID == 0 || is_leaf(entry) {
+                return None;
+            }
+            current = pte_address(entry);
+        }
+        let entry = unsafe { *table(current).add(index(virtual_address, 0)) };
+        (entry & PTE_VALID != 0 && is_leaf(entry))
+            .then_some(pte_address(entry) + (virtual_address & (PAGE_SIZE as u64 - 1)))
+    }
 }
 
+pub type ArchFpuState = [u128; 32];
+pub type ArchTls = u64;
+pub fn new_task_0_page_table() -> ArchPageTable<'static> {
+    ArchPageTable::new_task_0()
+}
+pub fn clone_page_table(page_table: &mut ArchPageTable<'_>) -> ArchPageTable<'static> {
+    page_table.clone_for_fork()
+}
+pub fn free_page_table(page_table: &mut ArchPageTable<'_>, user_only: bool) {
+    if user_only {
+        page_table.free_user_mappings();
+    } else {
+        activate_original_kernel_address_space();
+        page_table.free_all();
+    }
+}
+pub fn map_user_page(page_table: &mut ArchPageTable<'_>, va: u64, pa: u64, writable: bool) {
+    page_table.map_user_page(va, pa, writable);
+}
+pub fn user_physical_address(page_table: &ArchPageTable<'_>, va: u64) -> Option<u64> {
+    page_table.physical_address(va)
+}
+
+const BOOTSTRAP_PAGE: u64 = 0x1000;
+const SSTATUS_SUM: u64 = 1 << 18;
+const USER_SSTATUS: u64 = SSTATUS_SUM | (3 << 13) | (1 << 5);
+/// Install the first user-mode trampoline. It enters the normal syscall path
+/// with ecall and then remains in user mode.
+pub fn prepare_task_0_bootstrap(process: &mut crate::task::process::Process<'_>) {
+    let code_page = crate::mm::frame_alloc::alloc_physical_page().expect("task: bootstrap page");
+    process
+        .page_table
+        .map_user_page(BOOTSTRAP_PAGE, code_page, true);
+    let stack_page = crate::mm::frame_alloc::alloc_physical_page().expect("task: bootstrap stack");
+    process
+        .page_table
+        .map_user_page(USER_STACK_TOP - PAGE_SIZE as u64, stack_page, true);
+
+    const EXEC_PATH: &[u8] = b"/sbin/doglinked";
+    let code: [u32; 5] = [
+        0x0000_0517,                              // auipc a0, 0
+        0x0145_0513,                              // addi a0, a0, 20 (the path follows the code)
+        ((EXEC_PATH.len() as u32) << 20) | 0x693, // addi a3, zero, path length
+        0x0030_0893,                              // addi a7, zero, 3 (exec)
+        0x0000_0073,                              // ecall
+    ];
+    let physical = process
+        .page_table
+        .physical_address(BOOTSTRAP_PAGE)
+        .expect("task: bootstrap mapping missing");
+    unsafe {
+        core::ptr::write_bytes(crate::mm::phys_to_virt(physical) as *mut u8, 0, PAGE_SIZE);
+        let destination = crate::mm::phys_to_virt(physical) as *mut u8;
+        core::ptr::copy_nonoverlapping(
+            code.as_ptr() as *const u8,
+            destination,
+            core::mem::size_of_val(&code),
+        );
+        core::ptr::copy_nonoverlapping(
+            EXEC_PATH.as_ptr(),
+            destination.add(core::mem::size_of_val(&code)),
+            EXEC_PATH.len(),
+        );
+    }
+    process.context = ProcessContext::default();
+    initialize_exec_context(&mut process.context, BOOTSTRAP_PAGE, USER_STACK_TOP - 16);
+}
+
+pub const USER_STACK_TOP: u64 = 1 << 38;
+const USER_STACK_BOTTOM: u64 = USER_STACK_TOP - 64 * 1024;
+
+pub fn initialize_exec_context(context: &mut ProcessContext, entry: u64, stack: u64) {
+    context.sepc = entry;
+    context.sp = stack;
+    context.sstatus = USER_SSTATUS;
+    unsafe { core::arch::asm!("fence.i", options(nostack)) };
+}
+pub fn set_fork_return(parent: &mut ProcessContext, child: &mut ProcessContext, pid: usize) {
+    parent.a0 = pid as u64;
+    child.a0 = 0;
+}
+pub fn set_tls(_value: ArchTls) {}
+
+const TRAP_STACK_PAGES: usize = 4;
+
+pub fn allocate_trap_stack() -> u64 {
+    let physical = crate::mm::frame_alloc::find_continuous_mem(TRAP_STACK_PAGES)
+        .expect("task: unable to allocate supervisor trap stack");
+    crate::mm::phys_to_virt(physical + (TRAP_STACK_PAGES * PAGE_SIZE) as u64)
+}
+
+/// Enter the first user context. The caller must have populated task 0's
+/// context and activated its address space.
+pub fn enter_task_0() -> ! {
+    let context = crate::task::process::TASKS.lock()[0]
+        .as_ref()
+        .expect("task: task 0 is missing")
+        .context;
+    unsafe {
+        let trap_stack = crate::task::process::TASKS.lock()[0]
+            .as_ref()
+            .expect("task: task 0 is missing")
+            .trap_stack_top;
+        core::arch::asm!(
+            "csrw sscratch, {trap_stack}",
+            "csrw sepc, {sepc}",
+            "csrw sstatus, {sstatus}",
+            "mv sp, {sp}",
+            "sret",
+            trap_stack = in(reg) trap_stack,
+            sepc = in(reg) context.sepc,
+            sstatus = in(reg) context.sstatus,
+            sp = in(reg) context.sp,
+            options(noreturn),
+        );
+    }
+}
+
+pub fn switch_context(context: &mut ProcessContext, next: usize, current_process_exited: bool) {
+    use core::sync::atomic::Ordering;
+
+    let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
+    let mut tasks = crate::task::process::TASKS.lock();
+    if !current_process_exited {
+        tasks[current]
+            .as_mut()
+            .expect("task: current task disappeared")
+            .context = *context;
+    }
+    let next_task = tasks[next].as_ref().expect("task: next task is missing");
+    activate_address_space(&next_task.page_table);
+    *context = next_task.context;
+    crate::task::sched::CURRENT_TASK_ID.store(next, Ordering::Relaxed);
+}
+
+pub fn set_ring0_return(_context: &mut ProcessContext) {}
+
 pub fn activate_address_space(page_table: &ArchPageTable<'_>) {
+    // The task's supervisor stack and other HHDM data can have PTE_U set.
+    unsafe {
+        core::arch::asm!("csrs sstatus, {sum}", sum = in(reg) SSTATUS_SUM, options(nostack));
+    }
     let satp = (*ORIGINAL_KERNEL_ADDRESS_SPACE & SATP_MODE_MASK)
         | ((page_table.root >> 12) & SATP_PPN_MASK);
     write_satp(satp);
@@ -202,12 +406,40 @@ pub fn activate_original_kernel_address_space() {
     sfence_vma();
 }
 
-fn copy_tree(source: u64, destination: u64, level: u8, copying_process: bool, user: bool) {
+fn task_kernel_leaf(entry: u64) -> u64 {
+    // The kernel ELF text is RX and must remain supervisor-executable. Limine
+    // can also map writable HHDM data (including the framebuffer) as RWX.
+    if entry & (PTE_EXECUTE | PTE_WRITE) == PTE_EXECUTE {
+        entry & !PTE_USER
+    } else {
+        (entry & !PTE_EXECUTE) | PTE_USER
+    }
+}
+
+fn clone_kernel_subtree(source: u64, level: u8) -> u64 {
+    let destination = allocate_table();
+    let source_entries = table(source);
+    let destination_entries = table(destination);
+    for index in 0..512 {
+        let entry = unsafe { *source_entries.add(index) };
+        if entry & PTE_VALID == 0 {
+            continue;
+        }
+        let copied = if level > 0 && !is_leaf(entry) {
+            pte_for_table(clone_kernel_subtree(pte_address(entry), level - 1))
+        } else {
+            task_kernel_leaf(entry)
+        };
+        unsafe { *destination_entries.add(index) = copied };
+    }
+    destination
+}
+
+fn copy_tree(source: u64, destination: u64, level: u8, user: bool) {
     let source_table = table(source);
     let destination_table = table(destination);
     for entry_index in 0..512 {
-        let source_entry = unsafe { &mut *source_table.add(entry_index) };
-        let value = *source_entry;
+        let value = unsafe { *source_table.add(entry_index) };
         if value & PTE_VALID == 0 {
             continue;
         }
@@ -217,14 +449,22 @@ fn copy_tree(source: u64, destination: u64, level: u8, copying_process: bool, us
             user
         };
         if is_leaf(value) {
-            let mut copied = value;
-            if is_user {
-                crate::mm::frame_alloc::page_incref(pte_address(value));
-                if copying_process {
-                    copied &= !PTE_WRITE;
-                    *source_entry = copied;
+            let copied = if is_user {
+                assert_eq!(level, 1, "task: expected a 4 KiB user mapping");
+                let frame = crate::mm::frame_alloc::alloc_physical_page()
+                    .expect("task: out of frames during fork");
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        table(pte_address(value)).cast::<u8>(),
+                        table(frame).cast::<u8>(),
+                        PAGE_SIZE,
+                    );
                 }
-            }
+                crate::mm::frame_alloc::page_incref(frame);
+                pte_for_leaf(frame, value & !(PTE_PPN_MASK << 10))
+            } else {
+                value
+            };
             unsafe { *destination_table.add(entry_index) = copied };
             continue;
         }
@@ -234,7 +474,7 @@ fn copy_tree(source: u64, destination: u64, level: u8, copying_process: bool, us
         }
         let child = allocate_table();
         unsafe { *destination_table.add(entry_index) = pte_for_table(child) };
-        copy_tree(pte_address(value), child, level - 1, copying_process, true);
+        copy_tree(pte_address(value), child, level - 1, true);
     }
 }
 

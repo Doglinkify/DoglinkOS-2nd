@@ -1,7 +1,6 @@
 use alloc::sync::Arc;
 use spin::Mutex;
 
-use crate::power;
 use crate::vfs::{SeekFrom, VfsFile};
 
 struct PowerDevice;
@@ -17,11 +16,7 @@ impl VfsFile for PowerDevice {
 
     fn write(&mut self, buf: &[u8]) -> usize {
         if let Ok(s) = core::str::from_utf8(buf) {
-            if s.trim() == "poweroff" {
-                power::poweroff();
-            } else if s.trim() == "reboot" {
-                power::reboot();
-            }
+            let _ = s;
             buf.len()
         } else {
             0

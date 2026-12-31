@@ -19,9 +19,7 @@ use DoglinkOS_2nd::mm::frame_alloc::test as test_page_alloc;
 #[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::net::init as init_net;
 use DoglinkOS_2nd::pcie::enumrate::{doit, test as test_pcie};
-#[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::task::init as init_task;
-#[cfg(target_arch = "x86_64")]
 use DoglinkOS_2nd::vfs::init as init_vfs;
 use DoglinkOS_2nd::xhci::{init as init_xhci, test as test_xhci};
 #[cfg(target_arch = "x86_64")]
@@ -71,24 +69,19 @@ extern "C" fn kmain() -> ! {
     test_xhci();
     init_xhci();
 
+    init_vfs();
+    init_task();
+
     #[cfg(target_arch = "riscv64")]
-    DoglinkOS_2nd::arch::interrupt::enable();
+    DoglinkOS_2nd::arch::halt();
 
     #[cfg(target_arch = "x86_64")]
     x86_64_main();
-
-    #[cfg(target_arch = "riscv64")]
-    {
-        DoglinkOS_2nd::println!("[INFO] kmain: RISC-V bring-up complete; waiting for interrupts");
-        DoglinkOS_2nd::arch::halt()
-    }
 }
 
 #[cfg(target_arch = "x86_64")]
 fn x86_64_main() -> ! {
     init_net();
-    init_vfs();
-    init_task();
 
     let fork_result: u64;
     unsafe {

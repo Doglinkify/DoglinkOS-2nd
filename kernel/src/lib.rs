@@ -1,6 +1,6 @@
 #![no_std]
 #![cfg_attr(target_arch = "x86_64", feature(abi_x86_interrupt))]
-#![cfg_attr(target_arch = "x86_64", feature(str_from_raw_parts))]
+
 #![allow(non_snake_case)]
 #![allow(clippy::result_unit_err)]
 #![allow(clippy::len_without_is_empty)]
@@ -33,8 +33,6 @@ pub mod rtc;
 #[cfg(target_arch = "x86_64")]
 pub mod sound;
 pub mod stdio;
-#[cfg(target_arch = "x86_64")]
 pub mod task;
-#[cfg(target_arch = "x86_64")]
 pub mod vfs;
 pub mod xhci;

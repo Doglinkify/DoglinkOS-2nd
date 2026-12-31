@@ -37,22 +37,20 @@ extern "C" fn _start() -> ! {
 }
 
 fn init_heap() {
-    unsafe {
-        let old_brk: usize;
-        core::arch::asm!(
-            "int 0x80",
-            in("rax") 7,
-            in("rdi") 0,
-            out("rsi") old_brk,
-        );
-        core::arch::asm!(
-            "int 0x80",
-            in("rax") 7,
-            in("rdi") old_brk + (1 << 23),
-            out("rsi") _,
-        );
-        ALLOCATOR.init(old_brk, 1 << 23);
-    }
+    #[cfg(target_arch = "riscv64")]
+    let old_brk = {
+        let old = sys_brk(0);
+        sys_brk(old + (1 << 23));
+        old
+    };
+    #[cfg(target_arch = "x86_64")]
+    let old_brk = unsafe {
+        let old: usize;
+        core::arch::asm!("int 0x80", in("rax") 7, in("rdi") 0, out("rsi") old);
+        core::arch::asm!("int 0x80", in("rax") 7, in("rdi") old + (1 << 23), out("rsi") _);
+        old
+    };
+    unsafe { ALLOCATOR.init(old_brk, 1 << 23) };
 }
 
 fn main() {

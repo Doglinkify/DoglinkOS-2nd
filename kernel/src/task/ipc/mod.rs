@@ -1,4 +1,4 @@
-use crate::task::process::{ProcessContext, TASKS};
+use crate::task::process::TASKS;
 use crate::task::sched::CURRENT_TASK_ID;
 use alloc::borrow::ToOwned;
 use alloc::collections::VecDeque;
@@ -102,22 +102,30 @@ pub fn release_handle_table(handles: &mut [Option<IpcHandle>; IPC_MAX_HANDLES]) 
     }
 }
 
-pub fn syscall(args: &mut ProcessContext) {
-    let ret = match args.rdi as usize {
-        IPC_CMD_CREATE => sys_create(args),
-        IPC_CMD_SEND => sys_send(args),
-        IPC_CMD_RECV => sys_recv(args),
-        IPC_CMD_CLOSE => sys_close(args),
-        IPC_CMD_DUP => sys_dup(args),
-        IPC_CMD_BIND => sys_bind(args),
-        IPC_CMD_CONNECT => sys_connect(args),
-        IPC_CMD_ACCEPT => sys_accept(args),
-        _ => IPC_EINVAL,
-    };
-    args.rax = ret as u64;
+pub fn sys_ipc(command: usize, arg1: u64, arg2: u64, arg3: u64) -> (u64, u64) {
+    match command {
+        IPC_CMD_CREATE => {
+            let (a, b) = sys_create();
+            (a as u64, b as u64)
+        }
+        IPC_CMD_SEND => (
+            sys_send(arg1 as usize, arg2 as *const u8, arg3 as usize) as u64,
+            0,
+        ),
+        IPC_CMD_RECV => (
+            sys_recv(arg1 as usize, arg2 as *mut u8, arg3 as usize) as u64,
+            0,
+        ),
+        IPC_CMD_CLOSE => (sys_close(arg1 as usize) as u64, 0),
+        IPC_CMD_DUP => (sys_dup(arg1 as usize) as u64, 0),
+        IPC_CMD_BIND => (sys_bind(arg1 as *const u8, arg2 as usize) as u64, 0),
+        IPC_CMD_CONNECT => (sys_connect(arg1 as *const u8, arg2 as usize) as u64, 0),
+        IPC_CMD_ACCEPT => (sys_accept(arg1 as usize) as u64, 0),
+        _ => (IPC_EINVAL as u64, 0),
+    }
 }
 
-fn sys_create(args: &mut ProcessContext) -> isize {
+fn sys_create() -> (isize, isize) {
     let channel = Arc::new(Mutex::new(IpcChannel::new()));
     let handle0 = new_channel_handle(channel.clone(), 0);
     let handle1 = new_channel_handle(channel, 1);
@@ -134,16 +142,12 @@ fn sys_create(args: &mut ProcessContext) -> isize {
     let Some((slot0, slot1)) = slots else {
         close_handle_ref(handle0);
         close_handle_ref(handle1);
-        return IPC_EMFILE;
+        return (IPC_EMFILE, IPC_EMFILE);
     };
-    args.rdx = slot1 as u64;
-    slot0 as isize
+    (slot0 as isize, slot1 as isize)
 }
 
-fn sys_send(args: &mut ProcessContext) -> isize {
-    let handle_id = args.rsi as usize;
-    let ptr = args.rdx as *const u8;
-    let len = args.rcx as usize;
+fn sys_send(handle_id: usize, ptr: *const u8, len: usize) -> isize {
     if len > IPC_MAX_MSG_SIZE {
         return IPC_EMSGSIZE;
     }
@@ -164,10 +168,7 @@ fn sys_send(args: &mut ProcessContext) -> isize {
     len as isize
 }
 
-fn sys_recv(args: &mut ProcessContext) -> isize {
-    let handle_id = args.rsi as usize;
-    let ptr = args.rdx as *mut u8;
-    let len = args.rcx as usize;
+fn sys_recv(handle_id: usize, ptr: *mut u8, len: usize) -> isize {
     let Some((channel, side)) = current_handle(handle_id) else {
         return IPC_EBADF;
     };
@@ -187,8 +188,7 @@ fn sys_recv(args: &mut ProcessContext) -> isize {
     }
 }
 
-fn sys_close(args: &mut ProcessContext) -> isize {
-    let handle_id = args.rsi as usize;
+fn sys_close(handle_id: usize) -> isize {
     let current = CURRENT_TASK_ID.load(Ordering::Relaxed);
     let handle = {
         let mut tasks = TASKS.lock();
@@ -207,8 +207,7 @@ fn sys_close(args: &mut ProcessContext) -> isize {
     }
 }
 
-fn sys_dup(args: &mut ProcessContext) -> isize {
-    let handle_id = args.rsi as usize;
+fn sys_dup(handle_id: usize) -> isize {
     let Some(source) = current_handle_ref(handle_id) else {
         return IPC_EBADF;
     };
@@ -231,8 +230,8 @@ fn sys_dup(args: &mut ProcessContext) -> isize {
     slot as isize
 }
 
-fn sys_bind(args: &mut ProcessContext) -> isize {
-    let Some(name) = copy_name_arg(args.rsi as *const u8, args.rdx as usize) else {
+fn sys_bind(ptr: *const u8, len: usize) -> isize {
+    let Some(name) = copy_name_arg(ptr, len) else {
         return IPC_EINVAL;
     };
     let name_key = name.clone();
@@ -264,8 +263,8 @@ fn sys_bind(args: &mut ProcessContext) -> isize {
     }
 }
 
-fn sys_connect(args: &mut ProcessContext) -> isize {
-    let Some(name) = copy_name_arg(args.rsi as *const u8, args.rdx as usize) else {
+fn sys_connect(ptr: *const u8, len: usize) -> isize {
+    let Some(name) = copy_name_arg(ptr, len) else {
         return IPC_EINVAL;
     };
     let listener = {
@@ -301,8 +300,7 @@ fn sys_connect(args: &mut ProcessContext) -> isize {
     }
 }
 
-fn sys_accept(args: &mut ProcessContext) -> isize {
-    let handle_id = args.rsi as usize;
+fn sys_accept(handle_id: usize) -> isize {
     let Some(listener) = current_listener(handle_id) else {
         return IPC_EBADF;
     };

@@ -443,20 +443,26 @@ fn riscv_syscall1(number: usize, arg0: usize) -> usize {
 
 #[cfg(target_arch = "riscv64")]
 #[inline]
-fn riscv_syscall2(number: usize, arg0: usize, arg1: usize) -> usize {
+fn riscv_syscall3(number: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
     let result: usize;
     unsafe {
-        core::arch::asm!("ecall", in("a7") number, inlateout("a0") arg0 => result, in("a1") arg1);
+        core::arch::asm!("ecall", in("a7") number, inlateout("a0") arg0 => result, in("a1") arg1, in("a3") arg2);
     }
     result
 }
 
 #[cfg(target_arch = "riscv64")]
 #[inline]
-fn riscv_syscall3(number: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+fn riscv_syscall_open(path: &str, create: bool) -> usize {
     let result: usize;
     unsafe {
-        core::arch::asm!("ecall", in("a7") number, inlateout("a0") arg0 => result, in("a1") arg1, in("a2") arg2);
+        core::arch::asm!(
+            "ecall",
+            in("a7") 12usize,
+            inlateout("a0") path.as_ptr() as usize => result,
+            in("a3") path.len(),
+            in("a4") create as usize,
+        );
     }
     result
 }
@@ -499,7 +505,7 @@ fn riscv_syscall6(
 ) -> usize {
     let result: usize;
     unsafe {
-        core::arch::asm!("ecall", in("a7") number, inlateout("a0") arg0 => result, in("a1") arg1, in("a2") arg2, in("a3") arg3, in("a4") arg4, in("a5") arg5);
+        core::arch::asm!("ecall", in("a7") number, inlateout("a0") arg0 => result, inlateout("a1") arg1 => _, in("a2") arg2, in("a3") arg3, in("a4") arg4, in("a5") arg5);
     }
     result
 }
@@ -520,8 +526,13 @@ pub fn sys_fork() -> usize {
 }
 
 #[cfg(target_arch = "riscv64")]
+pub fn sys_brk(value: usize) -> usize {
+    riscv_syscall1(7, value)
+}
+
+#[cfg(target_arch = "riscv64")]
 pub fn sys_exec(path: &str) {
-    riscv_syscall2(3, path.as_ptr() as usize, path.len());
+    riscv_syscall3(3, path.as_ptr() as usize, 0, path.len());
 }
 
 #[cfg(target_arch = "riscv64")]
@@ -569,7 +580,7 @@ pub fn sys_info(tp: u64) -> Option<usize> {
 
 #[cfg(target_arch = "riscv64")]
 pub fn sys_open(name: &str, do_create: bool) -> Option<usize> {
-    match riscv_syscall3(12, name.as_ptr() as usize, name.len(), do_create as usize) {
+    match riscv_syscall_open(name, do_create) {
         usize::MAX => None,
         value => Some(value),
     }
@@ -577,17 +588,17 @@ pub fn sys_open(name: &str, do_create: bool) -> Option<usize> {
 
 #[cfg(target_arch = "riscv64")]
 pub fn sys_read2(fd: usize, buf: &mut [u8]) {
-    riscv_syscall3(13, fd, buf.as_mut_ptr() as usize, buf.len());
+    riscv_syscall3(13, buf.as_mut_ptr() as usize, fd, buf.len());
 }
 
 #[cfg(target_arch = "riscv64")]
 pub fn sys_read3(fd: usize, buf: &mut [u8]) -> usize {
-    riscv_syscall3(22, fd, buf.as_mut_ptr() as usize, buf.len())
+    riscv_syscall3(22, buf.as_mut_ptr() as usize, fd, buf.len())
 }
 
 #[cfg(target_arch = "riscv64")]
 pub fn sys_seek(fd: usize, offset: isize, from: usize) -> usize {
-    riscv_syscall3(14, fd, offset as usize, from)
+    riscv_syscall3(14, offset as usize, fd, from)
 }
 
 #[cfg(target_arch = "riscv64")]
@@ -597,24 +608,24 @@ pub fn sys_close(fd: usize) {
 
 #[cfg(target_arch = "riscv64")]
 pub fn sys_remove(name: &str) {
-    riscv_syscall2(16, name.as_ptr() as usize, name.len());
+    riscv_syscall3(16, name.as_ptr() as usize, 0, name.len());
 }
 
 #[cfg(target_arch = "riscv64")]
 pub fn sys_mount(typ: usize, disk: usize, part: usize, mountpoint: &str) {
     riscv_syscall5(
         17,
+        mountpoint.as_ptr() as usize,
         typ,
         disk,
-        part,
-        mountpoint.as_ptr() as usize,
         mountpoint.len(),
+        part,
     );
 }
 
 #[cfg(target_arch = "riscv64")]
 pub fn sys_opendir(path: &str) -> Option<usize> {
-    match riscv_syscall2(18, path.as_ptr() as usize, path.len()) {
+    match riscv_syscall3(18, path.as_ptr() as usize, 0, path.len()) {
         usize::MAX => None,
         value => Some(value),
     }
@@ -622,7 +633,7 @@ pub fn sys_opendir(path: &str) -> Option<usize> {
 
 #[cfg(target_arch = "riscv64")]
 pub fn sys_getdents(fd: usize, entries: &mut [DirEntry]) -> Option<usize> {
-    match riscv_syscall3(19, fd, entries.as_mut_ptr() as usize, entries.len()) {
+    match riscv_syscall3(19, entries.as_mut_ptr() as usize, fd, entries.len()) {
         usize::MAX => None,
         value => Some(value),
     }

@@ -233,7 +233,12 @@ dependencies = [
  "anyhow",
  "argh",
  "builder",
+ "doglinked",
+ "imgview",
+ "infinite-loop",
+ "ipc-demo",
  "ovmf-prebuilt",
+ "upppd",
 ]
 
 [[package]]

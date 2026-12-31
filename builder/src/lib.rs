@@ -69,7 +69,9 @@ impl FatBuilder {
             .collect::<Result<Vec<u64>, _>>()
             .with_context(|| "failed to read files metadata")?;
 
-        const ADDITIONAL_SPACE: u64 = 1024 * 128;
+        // FAT metadata and cluster allocation need headroom beyond the raw
+        // payload sizes, especially for small multi-file initrds.
+        const ADDITIONAL_SPACE: u64 = 1024 * 1024 * 4;
         let fat_size = files_size.iter().sum::<u64>() + ADDITIONAL_SPACE;
         fat_file.set_len(fat_size).unwrap();
 
@@ -84,17 +86,29 @@ impl FatBuilder {
 
     pub fn add_files(files: Files, root_dir: Dir<&File>) -> anyhow::Result<()> {
         for (target_path_raw, source) in files {
-            let target_path = Path::new(&target_path_raw);
-            let ancestors = target_path.ancestors().collect::<Vec<_>>();
-
-            for ancestor in ancestors.into_iter().skip(1).rev().skip(1) {
-                root_dir.create_dir(&ancestor.to_string_lossy())?;
+            let target_path_raw = target_path_raw.trim_start_matches('/');
+            let components = Path::new(target_path_raw)
+                .components()
+                .filter_map(|component| match component {
+                    std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let (file_name, directory_names) = components
+                .split_last()
+                .ok_or_else(|| anyhow::anyhow!("empty FAT path"))?;
+            let file_name = file_name.clone();
+            let directory_names = directory_names.to_vec();
+            let mut directory = root_dir.clone();
+            for name in directory_names {
+                if directory.open_dir(&name).is_err() {
+                    directory.create_dir(&name)?;
+                }
+                directory = directory.open_dir(&name)?;
             }
-
-            let mut new_file = root_dir
-                .create_file(target_path_raw)
-                .with_context(|| format!("failed to create file at `{}`", target_path.display()))?;
-
+            let mut new_file = directory
+                .create_file(&file_name)
+                .with_context(|| format!("failed to create file at `{target_path_raw}`"))?;
             new_file.truncate().unwrap();
             io::copy(&mut fs::File::open(source)?, &mut new_file)?;
         }

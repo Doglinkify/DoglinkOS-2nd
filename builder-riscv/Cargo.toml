@@ -13,3 +13,28 @@ ovmf-prebuilt = "0.2.1"
 path = "../kernel"
 artifact = "bin"
 target = "riscv64gc-unknown-none-elf"
+
+[dependencies.doglinked]
+path = "../apps/init"
+artifact = "bin"
+target = "riscv64gc-unknown-none-elf"
+
+[dependencies.infinite-loop]
+path = "../apps/infinite-loop"
+artifact = "bin"
+target = "riscv64gc-unknown-none-elf"
+
+[dependencies.ipc-demo]
+path = "../apps/ipc-demo"
+artifact = "bin"
+target = "riscv64gc-unknown-none-elf"
+
+[dependencies.imgview]
+path = "../apps/imgview"
+artifact = "bin"
+target = "riscv64gc-unknown-none-elf"
+
+[dependencies.upppd]
+path = "../apps/upppd"
+artifact = "bin"
+target = "riscv64gc-unknown-none-elf"

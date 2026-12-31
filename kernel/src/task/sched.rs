@@ -66,7 +66,6 @@ pub(crate) extern "C" fn timer(context: *mut super::process::ProcessContext) {
     x86_64::instructions::interrupts::disable();
     schedule(unsafe { &mut *context }, false);
     TOTAL_TICKS.fetch_add(1, Ordering::Relaxed);
-    x86_64::instructions::interrupts::enable();
 }
 
 pub fn schedule(context: &mut super::process::ProcessContext, current_process_exited: bool) {

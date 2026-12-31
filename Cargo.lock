@@ -222,6 +222,7 @@ dependencies = [
  "ovmf-prebuilt",
  "tempfile",
  "upppd",
+ "vulkan-probe",
 ]
 
 [[package]]
@@ -1283,6 +1284,13 @@ dependencies = [
  "cursor-icon",
  "log",
  "memchr",
+]
+
+[[package]]
+name = "vulkan-probe"
+version = "0.1.0"
+dependencies = [
+ "dlos-app-rt",
 ]
 
 [[package]]

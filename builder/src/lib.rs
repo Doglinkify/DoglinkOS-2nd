@@ -69,9 +69,12 @@ impl FatBuilder {
             .collect::<Result<Vec<u64>, _>>()
             .with_context(|| "failed to read files metadata")?;
 
-        const ADDITIONAL_SPACE: u64 = 1024 * 128;
-        let fat_size = files_size.iter().sum::<u64>() + ADDITIONAL_SPACE;
-        fat_file.set_len(fat_size).unwrap();
+        let payload_size = files_size.iter().sum::<u64>();
+        // Two FAT32 tables can consume 2 * 4 bytes per 512-byte cluster;
+        // leave separate space for cluster rounding and directory metadata.
+        let fat_size =
+            (payload_size + payload_size.div_ceil(64) + 1024 * 1024).next_multiple_of(512);
+        fat_file.set_len(fat_size)?;
 
         let format_options = fatfs::FormatVolumeOptions::new();
         fatfs::format_volume(&fat_file, format_options).context("Failed to format FAT file")?;

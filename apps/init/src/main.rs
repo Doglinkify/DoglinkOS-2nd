@@ -4,6 +4,8 @@
 mod icmp;
 mod netdump;
 mod netdump2;
+mod opengl_demo;
+mod virgl_demo;
 
 use dlos_app_rt::*;
 
@@ -61,6 +63,9 @@ fn print_help() {
     println!("  exit               Exit the shell");
     println!("  sysinfo            Show system information");
     println!("  echo <text>        Print text");
+    println!("  virgl-demo         Render and read back a VirGL triangle");
+    println!("  opengl-demo        Verify the OpenGL fixed-function subset");
+    println!("  fbtest             Draw a framebuffer test pattern; press Enter to return");
     println!("  clear              Clear the screen");
     println!("  disk-read          Read from /dev/disk0");
     println!("  nvme-read          Read from /dev/nvme0-0");
@@ -98,6 +103,26 @@ fn print_help() {
     println!("  upppd              PPPoS user-space network service over /dev/serial");
 }
 
+fn framebuffer_test() {
+    let width = sys_info(6).unwrap_or(0);
+    let height = sys_info(7).unwrap_or(0);
+    let address = sys_info(8).unwrap_or(0);
+    let pitch = sys_info(9).unwrap_or(0);
+    if address == 0 || width < 96 || height < 32 || pitch < width * 4 {
+        println!("fbtest: no usable framebuffer");
+        return;
+    }
+    println!("fbtest: press Enter to return");
+    let colors: [u32; 3] = [0xff0000, 0x00ff00, 0x0000ff];
+    for y in 0..32 {
+        for x in 0..96 {
+            let pixel = (address + y * pitch + x * 4) as *mut u32;
+            unsafe { pixel.write_volatile(colors[x / 32]) };
+        }
+    }
+    while dlos_app_rt::sys_read() != b'\n' {}
+}
+
 fn shell_main_loop() {
     let mut buf = [0u8; 128];
     loop {
@@ -131,6 +156,12 @@ fn shell_main_loop() {
             println!("Current kernel ticks: {}", sys_info(3).unwrap());
         } else if let Some(content) = cmd.strip_prefix("echo ") {
             println!("{content}");
+        } else if cmd == "virgl-demo" {
+            virgl_demo::run();
+        } else if cmd == "opengl-demo" {
+            opengl_demo::run();
+        } else if cmd == "fbtest" {
+            framebuffer_test();
         } else if cmd == "clear" {
             print!("\x1b[H\x1b[2J\x1b[3J");
         } else if cmd == "disk-read" {

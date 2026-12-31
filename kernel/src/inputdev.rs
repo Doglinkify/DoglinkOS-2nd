@@ -65,7 +65,10 @@ pub fn submit_mouse_event(event: MouseEvent) {
         return;
     }
     let input = match event {
-        MouseEvent::Move { x, y } => MouseInput::Move(x.max(0) as usize, y.max(0) as usize),
+        MouseEvent::Move { x, y } => {
+            crate::virtio_gpu::pointer_motion(x, y);
+            MouseInput::Move(x.max(0) as usize, y.max(0) as usize)
+        }
         MouseEvent::Scroll(lines) => MouseInput::Scroll(lines),
         MouseEvent::Button { button, pressed } => {
             let button = match button {
@@ -224,8 +227,7 @@ pub fn handle_mouse(packet: u8) {
         2 => {
             let flags = FLAGS.load(Ordering::Relaxed);
             let x = X.load(Ordering::Relaxed);
-            _ = x;
-            let y = ps2_scroll_delta(flags as u8, packet) as i16;
+            let y = ps2_scroll_delta(flags as u8, packet);
             // crate::println!(
             //     "[DEBUG] mouse report x: {}, y: {}, middle button: {}, right button: {}, left button: {}",
             //     x, y,
@@ -234,7 +236,12 @@ pub fn handle_mouse(packet: u8) {
             //     flags & 1
             // );
             if ps2_middle_button(flags as u8) {
-                submit_mouse_scroll(y as isize);
+                submit_mouse_scroll(y);
+            } else if flags & 0xc0 == 0 && (x != 0 || y != 0) {
+                submit_mouse_event(MouseEvent::Move {
+                    x: x as isize,
+                    y: -y,
+                });
             }
             CURRENT_PACKET.store(0, Ordering::Relaxed);
         }

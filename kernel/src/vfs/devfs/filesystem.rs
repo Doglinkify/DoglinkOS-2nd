@@ -8,6 +8,12 @@ pub(super) struct DevFileSystem;
 
 impl VfsDirectory for DevFileSystem {
     fn file(&self, path: &str) -> Result<Arc<Mutex<dyn VfsFile + '_>>, ()> {
+        if path == "/virgl" {
+            return crate::virtio_gpu::virgl_user::open();
+        }
+        if crate::virtio_gpu::abi::venus::DEVICE.strip_prefix("/dev") == Some(path) {
+            return crate::virtio_gpu::virgl_user::open_venus();
+        }
         if let Ok(file) = super::disk::open(path) {
             Ok(file)
         } else if let Ok(file) = super::nvme::open(path) {
@@ -52,6 +58,13 @@ impl VfsDirectory for DevFileSystem {
             DirEntry::new(false, "pcspk"),
             DirEntry::new(false, "power"),
         ];
+
+        if crate::virtio_gpu::virgl_user::available() {
+            entries.push(DirEntry::new(false, "virgl"));
+        }
+        if crate::virtio_gpu::virgl_user::venus_available() {
+            entries.push(DirEntry::new(false, "venus"));
+        }
 
         for (idx, _) in crate::blockdev::ahci::AHCI.iter().enumerate() {
             entries.push(DirEntry::new(false, &alloc::format!("disk{idx}")));

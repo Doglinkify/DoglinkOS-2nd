@@ -83,12 +83,56 @@ struct Args {
     serial_console: bool,
 
     #[argh(switch)]
+    #[argh(description = "use a native virtio-gpu-pci display without VGA emulation")]
+    virtio_gpu: bool,
+
+    #[argh(switch)]
+    #[argh(description = "use a native virtio-gpu-gl-pci display with VirGL")]
+    virtio_gpu_gl: bool,
+
+    #[argh(switch)]
+    #[argh(description = "enable the Venus Vulkan boot test and static guest ICD")]
+    virtio_gpu_venus: bool,
+
+    #[argh(switch)]
+    #[argh(description = "use virtio-vga with VGA firmware compatibility")]
+    virtio_vga: bool,
+
+    #[argh(option)]
+    #[argh(description = "use a local OVMF CODE image instead of downloading firmware")]
+    ovmf_code: Option<PathBuf>,
+
+    #[argh(option)]
+    #[argh(description = "copy a local OVMF VARS template for this QEMU run")]
+    ovmf_vars: Option<PathBuf>,
+
+    #[argh(switch)]
     #[argh(description = "emulate a Realtek RTL8139 network card instead of a default Intel one")]
     rtl_nic: bool,
 }
 
 fn main() {
     let args: Args = argh::from_env();
+    let gpu_count = [
+        args.virtio_gpu,
+        args.virtio_gpu_gl,
+        args.virtio_gpu_venus,
+        args.virtio_vga,
+    ]
+    .into_iter()
+    .filter(|&enabled| enabled)
+    .count();
+    if gpu_count > 1 {
+        eprintln!(
+            "select only one of --virtio-gpu, --virtio-gpu-gl, --virtio-gpu-venus and --virtio-vga"
+        );
+        std::process::exit(2);
+    }
+    let gl = args.virtio_gpu_gl || args.virtio_gpu_venus;
+    if gl && (args.headless || args.vnc) {
+        eprintln!("VirGL and Venus require an SDL/OpenGL display (use Xvfb for unattended tests)");
+        std::process::exit(2);
+    }
     let img_path = build_img(args.serial_console);
     let usb_storage_path = args.usb_storage_image.clone().unwrap_or_else(|| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -104,14 +148,38 @@ fn main() {
     if args.boot {
         let mut cmd = Command::new("qemu-system-x86_64");
 
-        let ovmf_path = Prebuilt::fetch(Source::LATEST, "target/ovmf")
-            .expect("failed to update prebuilt")
-            .get_file(Arch::X64, FileType::Code);
-        let ovmf_config = format!("if=pflash,format=raw,file={}", ovmf_path.display());
+        let ovmf_path = args.ovmf_code.unwrap_or_else(|| {
+            Prebuilt::fetch(Source::LATEST, "target/ovmf")
+                .expect("failed to update prebuilt")
+                .get_file(Arch::X64, FileType::Code)
+        });
+        let ovmf_config = format!(
+            "if=pflash,unit=0,format=raw,readonly=on,file={}",
+            ovmf_path.display()
+        );
+        let vars_image = args.ovmf_vars.map(|template| {
+            let vars = tempfile::NamedTempFile::new().expect("create temporary OVMF VARS image");
+            std::fs::copy(template, vars.path()).expect("copy OVMF VARS template");
+            vars
+        });
 
-        cmd.arg("-machine").arg("q35");
+        let memory = args.memory.as_deref().unwrap_or("256m");
+        if args.virtio_gpu_venus {
+            cmd.arg("-object").arg(format!(
+                "memory-backend-memfd,id=guestmem,size={memory},share=on"
+            ));
+            cmd.args(["-machine", "q35,memory-backend=guestmem"]);
+        } else {
+            cmd.args(["-machine", "q35"]);
+        }
         cmd.arg("-drive").arg(ovmf_config);
-        cmd.arg("-m").arg(args.memory.as_deref().unwrap_or("256m"));
+        if let Some(vars) = &vars_image {
+            cmd.arg("-drive").arg(format!(
+                "if=pflash,unit=1,format=raw,file={}",
+                vars.path().display()
+            ));
+        }
+        cmd.arg("-m").arg(memory);
         cmd.arg("-smp").arg(format!("cores={}", args.cores));
         cmd.arg("-cpu").arg("qemu64,+x2apic");
 
@@ -146,6 +214,18 @@ fn main() {
         }
         if args.vnc {
             cmd.arg("-vnc").arg(":1");
+        }
+        if gl {
+            let device = if args.virtio_gpu_venus {
+                "virtio-gpu-gl-pci,hostmem=256M,blob=on,venus=on"
+            } else {
+                "virtio-gpu-gl-pci"
+            };
+            cmd.args(["-vga", "none", "-device", device, "-display", "sdl,gl=on"]);
+        } else if args.virtio_gpu {
+            cmd.args(["-vga", "none", "-device", "virtio-gpu-pci"]);
+        } else if args.virtio_vga {
+            cmd.args(["-vga", "virtio"]);
         }
         if args.headless {
             cmd.arg("-display").arg("none");
@@ -195,8 +275,11 @@ fn main() {
             cmd.arg("-netdev").arg("user,id=net0");
         }
 
-        let mut child = cmd.spawn().unwrap();
-        child.wait().unwrap();
+        let status = cmd.status().expect("run QEMU");
+        if !status.success() {
+            drop(vars_image);
+            std::process::exit(status.code().unwrap_or(1));
+        }
     }
 }
 
@@ -206,6 +289,7 @@ fn build_img(serial_console: bool) -> PathBuf {
     let imgview_path = Path::new(env!("CARGO_BIN_FILE_IMGVIEW"));
     let ipc_demo_path = Path::new(env!("CARGO_BIN_FILE_IPC_DEMO"));
     let upppd_path = Path::new(env!("CARGO_BIN_FILE_UPPPD"));
+    let vulkan_probe_path = Path::new(env!("CARGO_BIN_FILE_VULKAN_PROBE"));
 
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let assets_dir = manifest_dir.join("assets");
@@ -222,6 +306,7 @@ fn build_img(serial_console: bool) -> PathBuf {
         ("/bin/imgview", imgview_path.to_path_buf()),
         ("/bin/ipc-demo", ipc_demo_path.to_path_buf()),
         ("/bin/upppd", upppd_path.to_path_buf()),
+        ("/bin/vulkan-probe", vulkan_probe_path.to_path_buf()),
         ("/bin/videoplay", assets_dir.join("videoplay.elf")),
         ("/res/test.jpg", assets_dir.join("test.jpg")),
         ("/res/test2.jpg", assets_dir.join("test2.jpg")),

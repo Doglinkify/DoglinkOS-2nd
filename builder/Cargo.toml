@@ -44,3 +44,8 @@ target = "x86_64-unknown-none"
 path = "../apps/upppd"
 artifact = "bin"
 target = "x86_64-unknown-none"
+
+[dependencies.vulkan-probe]
+path = "../apps/vulkan-probe"
+artifact = "bin"
+target = "x86_64-unknown-none"

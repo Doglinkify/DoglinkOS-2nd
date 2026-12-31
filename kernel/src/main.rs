@@ -18,6 +18,7 @@ use DoglinkOS_2nd::pcie::enumrate::test as test_pcie;
 use DoglinkOS_2nd::println;
 use DoglinkOS_2nd::task::{init as init_task, init_sse, reset_gdt};
 use DoglinkOS_2nd::vfs::init as init_vfs;
+use DoglinkOS_2nd::virtio_gpu;
 use DoglinkOS_2nd::xhci::init as init_xhci;
 use DoglinkOS_2nd::xhci::test as test_xhci;
 use core::arch::asm;
@@ -41,7 +42,37 @@ static _END_MARKER: RequestsEndMarker = RequestsEndMarker::new();
 extern "C" fn kmain() -> ! {
     assert!(BASE_REVISION.is_supported());
     init_mm();
+    let gpu = virtio_gpu::init();
     init_console();
+    match gpu {
+        Ok(Some(display)) => {
+            println!(
+                "[INFO] virtio-gpu: 2D scanout initialized ({}x{}, {} output(s), {} EDID)",
+                display.width, display.height, display.scanouts, display.edid,
+            );
+            if let Some((capset, version)) = display.virgl {
+                println!(
+                    "[INFO] virtio-gpu: VirGL render/readback passed (capset {capset}, version {version})"
+                );
+            }
+            match display.venus {
+                Some(Ok(info)) => println!(
+                    "[INFO] virtio-gpu: Venus Vulkan instance/enumeration passed (API {}.{}.{}, {} physical device(s), {} MiB host-visible)",
+                    (info.api_version >> 22) & 0x7f,
+                    (info.api_version >> 12) & 0x3ff,
+                    info.api_version & 0xfff,
+                    info.physical_devices,
+                    info.host_visible_bytes >> 20,
+                ),
+                Some(Err(error)) => {
+                    println!("[WARN] virtio-gpu: Venus smoke test unavailable: {error:?}")
+                }
+                None => {}
+            }
+        }
+        Ok(None) => {}
+        Err(error) => println!("[WARN] virtio-gpu: initialization failed: {error:?}"),
+    }
     println!(
         r"  ____                   _   _           _       ___    ____            ____                _
 |  _ \    ___     __ _  | | (_)  _ __   | | __  / _ \  / ___|          |___ \   _ __     __| |
@@ -71,36 +102,36 @@ extern "C" fn kmain() -> ! {
     init_vfs();
     init_sse();
     init_task();
-    // println!("[INFO] kmain: all things ok, let's start!");
-    let fork_result: u64;
+    const INIT: &str = "/sbin/doglinked";
     unsafe {
+        // Both continuations share the boot stack until exec gives PID 1 a user stack.
         asm!(
+            "mov eax, 2",
             "int 0x80",
-            in("rax") 2, // sys_fork
-            out("rcx") fork_result,
+            "test rcx, rcx",
+            "jnz 2f",
+            "mov ecx, {init_len}",
+            "mov eax, 3",
+            "int 0x80",
+            "mov eax, 4",
+            "int 0x80",
+            "ud2",
+            "2:",
+            "mov eax, 11",
+            "mov edi, 10",
+            "int 0x80",
+            init_len = const INIT.len(),
+            inlateout("rdi") INIT.as_ptr() => _,
+            out("rax") _,
+            out("rcx") _,
         );
-        if fork_result == 0 {
-            asm!(
-                "int 0x80",
-                in("rax") 3, // sys_exec
-                in("rdi") "/sbin/doglinked".as_ptr(),
-                in("rcx") "/sbin/doglinked".len(),
-            );
-            unreachable!();
-        } else {
-            asm!(
-                "int 0x80",
-                in("rax") 11, // sys_info
-                in("rdi") 10, // back to ring 0
-                out("rcx") _,
-            );
-            if !DoglinkOS_2nd::vfs::has_cmdline_flag("ps2_poll") {
-                idle();
-            } else {
-                loop {
-                    DoglinkOS_2nd::inputdev::poll_once();
-                }
-            }
+    }
+    if !DoglinkOS_2nd::vfs::has_cmdline_flag("ps2_poll") {
+        idle();
+    } else {
+        loop {
+            DoglinkOS_2nd::inputdev::poll_once();
+            virtio_gpu::poll();
         }
     }
 }
@@ -134,6 +165,7 @@ fn idle() -> ! {
     loop {
         // DoglinkOS_2nd::net::poll();
         DoglinkOS_2nd::xhci::poll();
+        virtio_gpu::poll();
         // Polling consumes only a bounded event batch.  Sleeping until the
         // next hardware interrupt avoids burning a core when no USB device is
         // present; USB event delivery remains polling-only until MSI support.

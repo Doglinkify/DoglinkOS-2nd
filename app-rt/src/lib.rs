@@ -1,5 +1,9 @@
 #![no_std]
 
+pub mod opengl;
+pub mod virgl;
+pub mod vulkan;
+
 pub fn sys_test() {
     unsafe {
         core::arch::asm!(

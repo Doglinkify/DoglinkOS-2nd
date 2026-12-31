@@ -5,14 +5,18 @@ use alloc::boxed::Box;
 use core::fmt::Write;
 use core::sync::atomic::AtomicBool;
 use crossbeam_queue::ArrayQueue;
-use framebuffer::{FRAMEBUFFER_REQUEST, FrameBuffer};
+use framebuffer::FRAMEBUFFER_REQUEST;
+pub use framebuffer::FrameBuffer;
 use os_terminal::{Terminal, font::BitmapFont};
 use spin::{Lazy, Mutex};
 
 pub static FRAMEBUFFER: Lazy<FrameBuffer> = Lazy::new(|| {
-    let framebuffer_response = FRAMEBUFFER_REQUEST.response().unwrap();
-    let framebuffer = framebuffer_response.framebuffers()[0];
-    FrameBuffer::from_limine(framebuffer)
+    crate::virtio_gpu::framebuffer()
+        .or_else(|| {
+            let framebuffers = FRAMEBUFFER_REQUEST.response()?.framebuffers();
+            framebuffers.first().map(|fb| FrameBuffer::from_limine(fb))
+        })
+        .unwrap_or_else(FrameBuffer::null)
 });
 
 pub static TERMINAL: Lazy<Mutex<Terminal<FrameBuffer>>> = Lazy::new(|| {

@@ -201,6 +201,8 @@ impl Process<'_> {
         let p4t_va = phys_to_virt(p4t_pa);
         let p4t = unsafe { &mut *(p4t_va as *mut PageTable) };
         Self::r_copy(self.page_table.level_4_table_mut(), p4t, 4, true, false);
+        // The parent may still have writable translations for its new CoW pages.
+        x86_64::instructions::tlb::flush_all();
         let mut new_context = *context;
         new_context.rcx = 0;
         context.rcx = new_tid as u64;

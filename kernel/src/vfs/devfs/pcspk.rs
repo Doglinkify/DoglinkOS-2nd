@@ -1,6 +1,7 @@
 use alloc::sync::Arc;
 use spin::Mutex;
 
+use crate::sound::pcspk;
 use crate::vfs::{SeekFrom, VfsFile};
 
 struct PcspkDevice;
@@ -16,7 +17,12 @@ impl VfsFile for PcspkDevice {
 
     fn write(&mut self, buf: &[u8]) -> usize {
         if let Ok(s) = core::str::from_utf8(buf) {
-            let _ = s;
+            let command = s.trim();
+            if command == "stop" {
+                pcspk::stop_sound();
+            } else if let Ok(freq) = command.parse() {
+                pcspk::play_sound(freq);
+            }
             buf.len()
         } else {
             0

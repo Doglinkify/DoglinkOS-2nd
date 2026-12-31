@@ -82,32 +82,26 @@ pub fn map_user_page(page_table: &mut ArchPageTable<'_>, va: u64, pa: u64, writa
     crate::mm::frame_alloc::page_incref(pa);
 }
 pub fn prepare_task_0_bootstrap(process: &mut crate::task::process::Process<'_>) {
-    const BOOTSTRAP_PAGE: u64 = 0x1000;
-    let code_pa = crate::mm::frame_alloc::alloc_physical_page().expect("task: bootstrap page");
-    map_user_page(&mut process.page_table, BOOTSTRAP_PAGE, code_pa, true);
-    let stack_pa = crate::mm::frame_alloc::alloc_physical_page().expect("task: bootstrap stack");
-    map_user_page(
-        &mut process.page_table,
-        USER_STACK_TOP - crate::mm::frame_alloc::PAGE_SIZE as u64,
-        stack_pa,
-        true,
-    );
-    // syscall 0 followed by an idle loop, matching the RISC-V bootstrap.
-    let code = [0xb8u8, 0, 0, 0, 0, 0xcd, 0x80, 0xeb, 0xfe];
-    unsafe {
-        core::ptr::write_bytes(
-            crate::mm::phys_to_virt(code_pa) as *mut u8,
-            0,
-            crate::mm::frame_alloc::PAGE_SIZE,
-        );
-        core::ptr::copy_nonoverlapping(
-            code.as_ptr(),
-            crate::mm::phys_to_virt(code_pa) as *mut u8,
-            code.len(),
-        );
-    }
     process.context = ProcessContext::default();
-    initialize_exec_context(&mut process.context, BOOTSTRAP_PAGE, USER_STACK_TOP - 16);
+    process.context.rip = idle_main as *const () as usize as u64;
+    process.context.rsp = process.trap_stack_top & !0xf;
+    process.context.cs = SegmentSelector::new(1, PrivilegeLevel::Ring0).0 as u64;
+    process.context.ss = SegmentSelector::new(2, PrivilegeLevel::Ring0).0 as u64;
+    // Bit 1 is architecturally reserved and must be set in an IRET frame;
+    // bit 9 enables interrupts once idle_main is entered.
+    process.context.rflags = (1 << 1) | (1 << 9);
+}
+
+pub extern "C" fn idle_main() -> ! {
+    x86_64::instructions::interrupts::enable();
+    loop {
+        crate::xhci::poll();
+        if crate::vfs::has_cmdline_flag("ps2_poll") {
+            crate::arch::inputdev::poll_once();
+        } else {
+            x86_64::instructions::hlt();
+        }
+    }
 }
 pub const USER_STACK_TOP: u64 = (1 << 47) - 4096;
 pub fn allocate_trap_stack() -> u64 {
@@ -136,6 +130,9 @@ unsafe fn force_user_accessible(table: &mut PageTable, level: usize) {
 pub fn initialize_exec_context(context: &mut ProcessContext, entry: u64, stack: u64) {
     context.rip = entry;
     context.rsp = stack;
+    context.cs = SegmentSelector::new(3, PrivilegeLevel::Ring3).0 as u64;
+    context.ss = SegmentSelector::new(4, PrivilegeLevel::Ring3).0 as u64;
+    context.rflags = (1 << 1) | (1 << 9);
 }
 pub fn set_fork_return(parent: &mut ProcessContext, child: &mut ProcessContext, pid: usize) {
     parent.rcx = pid as u64;
@@ -203,22 +200,27 @@ pub fn activate_original_kernel_address_space() {
     };
 }
 
-pub fn enter_task_0() {
+pub fn enter_task_0() -> ! {
+    let context = crate::task::process::TASKS.lock()[0]
+        .as_ref()
+        .expect("task: task 0 is missing")
+        .context;
+    crate::println!(
+        "[DEBUG] task0 entry rip={:#x} rsp={:#x} cs={:#x} ss={:#x} rflags={:#x}",
+        context.rip,
+        context.rsp,
+        context.cs,
+        context.ss,
+        context.rflags
+    );
     unsafe {
-        x86_64::instructions::interrupts::enable();
-        DS::set_reg(SegmentSelector::new(4, PrivilegeLevel::Ring3));
-        ES::set_reg(SegmentSelector::new(4, PrivilegeLevel::Ring3));
+        x86_64::instructions::interrupts::disable();
         core::arch::asm!(
-            "mov rax, rsp",
-            "push 0x23",
-            "push rax",
-            "pushfq",
-            "push 0x1b",
-            "lea rax, [rip + 2f]",
-            "push rax",
-            "iretq",
-            "2:",
-            out("rax") _,
+            "mov rsp, {stack}",
+            "jmp {rip}",
+            stack = in(reg) context.rsp,
+            rip = in(reg) context.rip,
+            options(noreturn),
         );
     }
 }

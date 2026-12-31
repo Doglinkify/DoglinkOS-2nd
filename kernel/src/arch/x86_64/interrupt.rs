@@ -57,8 +57,32 @@ pub extern "x86-interrupt" fn handler1(_: InterruptStackFrame) {
         "push rcx",
         "push rbx",
         "push rax",
+        // Fifteen registers are saved, so the hardware frame starts at +120.
+        // User-mode timer interrupts do not switch tasks here: preserve their
+        // hardware frame and return directly after acknowledging the LAPIC.
+        "test byte ptr [rsp + 128], 3",
+        "jnz 4f",
+        "lea rax, [rsp + 144]",
+        "mov [rsp + 144], rax",
+        "mov qword ptr [rsp + 152], 0x10",
+        "2:",
         "mov rdi, rsp",
-        "call {}",
+        "call {timer}",
+        // A user target already has the complete five-slot frame.
+        "test byte ptr [rsp + 128], 3",
+        "jnz 3f",
+        // For a CPL0 target, iretq will not load RSP. Copy the 15 registers
+        // plus RIP/CS/RFLAGS to the target kernel stack. The destination is
+        // 144 bytes below the post-iret stack pointer.
+        "mov rdi, rsp",
+        "mov rax, [rdi + 144]",
+        "sub rax, 144",
+        "mov rsi, rdi",
+        "mov rdi, rax",
+        "mov rcx, 18",
+        "rep movsq",
+        "mov rsp, rax",
+        "3:",
         "pop rax",
         "pop rbx",
         "pop rcx",
@@ -75,7 +99,24 @@ pub extern "x86-interrupt" fn handler1(_: InterruptStackFrame) {
         "pop r14",
         "pop r15",
         "iretq",
-        sym crate::task::sched::timer,
+        "4:",
+        "pop rax",
+        "pop rbx",
+        "pop rcx",
+        "pop rdx",
+        "pop rsi",
+        "pop rbp",
+        "pop rdi",
+        "pop r8",
+        "pop r9",
+        "pop r10",
+        "pop r11",
+        "pop r12",
+        "pop r13",
+        "pop r14",
+        "pop r15",
+        "iretq",
+        timer = sym crate::task::sched::timer,
     )
 }
 

@@ -65,9 +65,9 @@ pub fn init() {
 pub fn handle_timer_interrupt(context: &mut crate::arch::task::ProcessContext) {
     rearm_timer();
     crate::task::sched::TOTAL_TICKS.fetch_add(1, Ordering::Relaxed);
-    if context.sstatus & (1 << 8) == 0 {
-        crate::task::sched::schedule(context, false);
-    }
+    // PID 0 is a real S-mode task. Its timer interrupt must be able to select
+    // PID 1 just like a user-mode timer interrupt can select another task.
+    crate::task::sched::schedule(context, false);
 }
 
 pub fn handle_external_interrupt() {

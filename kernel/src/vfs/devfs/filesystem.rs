@@ -1,10 +1,38 @@
 use alloc::sync::Arc;
 use alloc::vec;
+#[cfg(target_arch = "x86_64")]
+use alloc::vec::Vec;
 use spin::Mutex;
 
 use crate::vfs::{DirEntry, SnapshotDirectory, VfsDirHandle, VfsDirectory, VfsFile};
 
 pub(super) struct DevFileSystem;
+
+#[cfg(target_arch = "x86_64")]
+fn add_x86_entries(mut entries: Vec<DirEntry>) -> Vec<DirEntry> {
+    for (idx, _) in crate::blockdev::ahci::AHCI.iter().enumerate() {
+        entries.push(DirEntry::new(false, &alloc::format!("disk{idx}")));
+    }
+
+    for (device_idx, device) in crate::blockdev::nvme::NVME.iter().enumerate() {
+        for namespace_idx in 0..device.len() {
+            entries.push(DirEntry::new(
+                false,
+                &alloc::format!("nvme{device_idx}-{namespace_idx}"),
+            ));
+        }
+    }
+
+    for (id, _) in crate::blockdev::usb::online_devices() {
+        entries.push(DirEntry::new(false, &crate::blockdev::usb::name(id)));
+    }
+
+    for i in 0..crate::net::NICS.lock().len() {
+        entries.push(DirEntry::new(false, &alloc::format!("nic{i}")));
+    }
+
+    entries
+}
 
 impl VfsDirectory for DevFileSystem {
     fn file(&self, path: &str) -> Result<Arc<Mutex<dyn VfsFile + '_>>, ()> {
@@ -74,33 +102,7 @@ impl VfsDirectory for DevFileSystem {
         ];
 
         #[cfg(target_arch = "x86_64")]
-        let mut entries = entries;
-
-        #[cfg(target_arch = "x86_64")]
-        for (idx, _) in crate::blockdev::ahci::AHCI.iter().enumerate() {
-            entries.push(DirEntry::new(false, &alloc::format!("disk{idx}")));
-        }
-
-        #[cfg(target_arch = "x86_64")]
-        for (device_idx, device) in crate::blockdev::nvme::NVME.iter().enumerate() {
-            for namespace_idx in 0..device.len() {
-                entries.push(DirEntry::new(
-                    false,
-                    &alloc::format!("nvme{device_idx}-{namespace_idx}"),
-                ));
-            }
-        }
-
-        #[cfg(target_arch = "x86_64")]
-        for (id, _) in crate::blockdev::usb::online_devices() {
-            entries.push(DirEntry::new(false, &crate::blockdev::usb::name(id)));
-        }
-
-        #[cfg(target_arch = "x86_64")]
-        for i in 0..crate::net::NICS.lock().len() {
-            entries.push(DirEntry::new(false, &alloc::format!("nic{i}")));
-        }
-
+        let entries = add_x86_entries(entries);
         Ok(Arc::new(Mutex::new(SnapshotDirectory::new(entries))))
     }
 

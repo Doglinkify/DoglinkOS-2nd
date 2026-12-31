@@ -276,49 +276,23 @@ pub fn user_physical_address(page_table: &ArchPageTable<'_>, va: u64) -> Option<
     page_table.physical_address(va)
 }
 
-const BOOTSTRAP_PAGE: u64 = 0x1000;
 const SSTATUS_SUM: u64 = 1 << 18;
 const USER_SSTATUS: u64 = SSTATUS_SUM | (3 << 13) | (1 << 5);
-/// Install the first user-mode trampoline. It enters the normal syscall path
-/// with ecall and then remains in user mode.
+const KERNEL_SSTATUS: u64 = SSTATUS_SUM | (1 << 8) | (1 << 5);
+/// Build PID 0's supervisor-mode return context. PID 1 is loaded separately.
 pub fn prepare_task_0_bootstrap(process: &mut crate::task::process::Process<'_>) {
-    let code_page = crate::mm::frame_alloc::alloc_physical_page().expect("task: bootstrap page");
-    process
-        .page_table
-        .map_user_page(BOOTSTRAP_PAGE, code_page, true);
-    let stack_page = crate::mm::frame_alloc::alloc_physical_page().expect("task: bootstrap stack");
-    process
-        .page_table
-        .map_user_page(USER_STACK_TOP - PAGE_SIZE as u64, stack_page, true);
-
-    const EXEC_PATH: &[u8] = b"/sbin/doglinked";
-    let code: [u32; 5] = [
-        0x0000_0517,                              // auipc a0, 0
-        0x0145_0513,                              // addi a0, a0, 20 (the path follows the code)
-        ((EXEC_PATH.len() as u32) << 20) | 0x693, // addi a3, zero, path length
-        0x0030_0893,                              // addi a7, zero, 3 (exec)
-        0x0000_0073,                              // ecall
-    ];
-    let physical = process
-        .page_table
-        .physical_address(BOOTSTRAP_PAGE)
-        .expect("task: bootstrap mapping missing");
-    unsafe {
-        core::ptr::write_bytes(crate::mm::phys_to_virt(physical) as *mut u8, 0, PAGE_SIZE);
-        let destination = crate::mm::phys_to_virt(physical) as *mut u8;
-        core::ptr::copy_nonoverlapping(
-            code.as_ptr() as *const u8,
-            destination,
-            core::mem::size_of_val(&code),
-        );
-        core::ptr::copy_nonoverlapping(
-            EXEC_PATH.as_ptr(),
-            destination.add(core::mem::size_of_val(&code)),
-            EXEC_PATH.len(),
-        );
-    }
     process.context = ProcessContext::default();
-    initialize_exec_context(&mut process.context, BOOTSTRAP_PAGE, USER_STACK_TOP - 16);
+    process.context.sepc = idle_main as *const () as usize as u64;
+    process.context.sp = process.trap_stack_top;
+    process.context.sstatus = KERNEL_SSTATUS;
+}
+
+pub extern "C" fn idle_main() -> ! {
+    crate::arch::interrupt::enable();
+    loop {
+        crate::arch::inputdev::poll_once();
+        unsafe { core::arch::asm!("wfi", options(nomem, nostack)) };
+    }
 }
 
 pub const USER_STACK_TOP: u64 = 1 << 38;
@@ -344,25 +318,19 @@ pub fn allocate_trap_stack() -> u64 {
     crate::mm::phys_to_virt(physical + (TRAP_STACK_PAGES * PAGE_SIZE) as u64)
 }
 
-/// Enter the first user context. The caller must have populated task 0's
-/// context and activated its address space.
+/// Enter PID 0 through the same supervisor return instruction used by traps.
 pub fn enter_task_0() -> ! {
     let context = crate::task::process::TASKS.lock()[0]
         .as_ref()
         .expect("task: task 0 is missing")
         .context;
     unsafe {
-        let trap_stack = crate::task::process::TASKS.lock()[0]
-            .as_ref()
-            .expect("task: task 0 is missing")
-            .trap_stack_top;
         core::arch::asm!(
-            "csrw sscratch, {trap_stack}",
+            "csrw sscratch, zero",
             "csrw sepc, {sepc}",
             "csrw sstatus, {sstatus}",
             "mv sp, {sp}",
             "sret",
-            trap_stack = in(reg) trap_stack,
             sepc = in(reg) context.sepc,
             sstatus = in(reg) context.sstatus,
             sp = in(reg) context.sp,
@@ -385,6 +353,14 @@ pub fn switch_context(context: &mut ProcessContext, next: usize, current_process
     let next_task = tasks[next].as_ref().expect("task: next task is missing");
     activate_address_space(&next_task.page_table);
     *context = next_task.context;
+    let trap_stack = if next_task.context.sstatus & (1 << 8) == 0 {
+        next_task.trap_stack_top
+    } else {
+        0
+    };
+    unsafe {
+        core::arch::asm!("csrw sscratch, {trap_stack}", trap_stack = in(reg) trap_stack);
+    }
     crate::task::sched::CURRENT_TASK_ID.store(next, Ordering::Relaxed);
 }
 

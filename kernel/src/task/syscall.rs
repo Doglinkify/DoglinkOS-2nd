@@ -25,8 +25,14 @@ pub fn sys_exit(context: &mut crate::arch::task::ProcessContext) {
 pub fn sys_read() -> u64 {
     crate::stdio::read_stdin().unwrap_or(0xff) as u64
 }
+#[cfg(target_arch = "x86_64")]
 pub fn sys_setfsbase(value: u64) {
     crate::arch::task::set_tls(value);
+}
+
+#[cfg(target_arch = "riscv64")]
+pub fn sys_setfsbase(_value: u64) {
+    // Syscall 6 is reserved on RISC-V; it is intentionally not a TLS mechanism.
 }
 pub fn sys_brk(value: u64) -> u64 {
     let current = crate::task::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);

@@ -22,8 +22,6 @@ use DoglinkOS_2nd::pcie::enumrate::{doit, test as test_pcie};
 use DoglinkOS_2nd::task::init as init_task;
 use DoglinkOS_2nd::vfs::init as init_vfs;
 use DoglinkOS_2nd::xhci::{init as init_xhci, test as test_xhci};
-#[cfg(target_arch = "x86_64")]
-use core::arch::asm;
 
 #[used]
 #[unsafe(link_section = ".requests")]
@@ -69,51 +67,11 @@ extern "C" fn kmain() -> ! {
     test_xhci();
     init_xhci();
 
-    init_vfs();
-    init_task();
-
-    #[cfg(target_arch = "riscv64")]
-    DoglinkOS_2nd::arch::halt();
-
     #[cfg(target_arch = "x86_64")]
-    x86_64_main();
-}
-
-#[cfg(target_arch = "x86_64")]
-fn x86_64_main() -> ! {
     init_net();
 
-    let fork_result: u64;
-    unsafe {
-        asm!(
-            "int 0x80",
-            in("rax") 2,
-            out("rcx") fork_result,
-        );
-        if fork_result == 0 {
-            asm!(
-                "int 0x80",
-                in("rax") 3,
-                in("rdi") "/sbin/doglinked".as_ptr(),
-                in("rcx") "/sbin/doglinked".len(),
-            );
-            unreachable!();
-        } else {
-            asm!(
-                "int 0x80",
-                in("rax") 11,
-                in("rdi") 10,
-                out("rcx") _,
-            );
-            if !DoglinkOS_2nd::vfs::has_cmdline_flag("ps2_poll") {
-                idle();
-            } else {
-                loop {
-                    DoglinkOS_2nd::inputdev::poll_once();
-                }
-            }
-        }
-    }
+    init_vfs();
+    init_task();
 }
 
 fn show_pcie_info() {
@@ -133,12 +91,4 @@ fn show_pcie_info() {
 #[panic_handler]
 fn rust_panic(info: &core::panic::PanicInfo) -> ! {
     DoglinkOS_2nd::panic::handle(info)
-}
-
-#[cfg(target_arch = "x86_64")]
-fn idle() -> ! {
-    loop {
-        DoglinkOS_2nd::xhci::poll();
-        unsafe { asm!("hlt") };
-    }
 }

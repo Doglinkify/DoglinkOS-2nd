@@ -6,7 +6,7 @@ use super::process::WaitReason;
 
 pub static CURRENT_TASK_ID: AtomicUsize = AtomicUsize::new(0);
 pub static TOTAL_TICKS: AtomicUsize = AtomicUsize::new(0);
-const IDLE_TASK_ID: usize = 0;
+pub(crate) const IDLE_TASK_ID: usize = 0;
 
 pub fn block_current(context: &mut ProcessContext, reason: WaitReason) {
     let current = CURRENT_TASK_ID.load(Ordering::Relaxed);
@@ -75,13 +75,15 @@ pub fn schedule(context: &mut super::process::ProcessContext, current_process_ex
                 break;
             }
         }
-        #[cfg(target_arch = "riscv64")]
         if max_tid.is_none() && !current_process_exited {
             let current = CURRENT_TASK_ID.load(Ordering::Relaxed);
             if tasks[current]
                 .as_ref()
                 .is_some_and(|task| matches!(task.state, ProcessState::Runnable))
             {
+                // Keep a runnable current task rather than forcing a return to
+                // PID 0 merely because its slice expired. PID 0 remains the
+                // fallback for blocking/exiting paths.
                 tasks[current].as_mut().unwrap().tm -= 1;
                 return;
             }

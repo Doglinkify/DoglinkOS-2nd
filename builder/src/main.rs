@@ -153,6 +153,9 @@ fn main() {
         if args.debug {
             cmd.arg("-s").arg("-S");
         }
+        // Keep firmware/CPU failures visible during headless validation instead
+        // of turning an early triple fault into an opaque reboot loop.
+        cmd.arg("-no-reboot").arg("-no-shutdown");
         if let Some(qmp) = args.qmp {
             cmd.arg("-qmp")
                 .arg(format!("unix:{qmp},server=on,wait=off"));

@@ -3,7 +3,42 @@ use x86_64::structures::idt::InterruptStackFrame;
 
 #[unsafe(naked)]
 pub extern "x86-interrupt" fn syscall_handler(_: InterruptStackFrame) {
-    core::arch::naked_asm!("push r15","push r14","push r13","push r12","push r11","push r10","push r9","push r8","push rdi","push rbp","push rsi","push rdx","push rcx","push rbx","push rax","mov rdi, rsp","call {}","pop rax","pop rbx","pop rcx","pop rdx","pop rsi","pop rbp","pop rdi","pop r8","pop r9","pop r10","pop r11","pop r12","pop r13","pop r14","pop r15","iretq",sym do_syscall);
+    core::arch::naked_asm!(
+        "push r15",
+        "push r14",
+        "push r13",
+        "push r12",
+        "push r11",
+        "push r10",
+        "push r9",
+        "push r8",
+        "push rdi",
+        "push rbp",
+        "push rsi",
+        "push rdx",
+        "push rcx",
+        "push rbx",
+        "push rax",
+        "mov rdi, rsp",
+        "call {}",
+        "pop rax",
+        "pop rbx",
+        "pop rcx",
+        "pop rdx",
+        "pop rsi",
+        "pop rbp",
+        "pop rdi",
+        "pop r8",
+        "pop r9",
+        "pop r10",
+        "pop r11",
+        "pop r12",
+        "pop r13",
+        "pop r14",
+        "pop r15",
+        "iretq",
+        sym do_syscall
+    );
 }
 
 unsafe extern "C" fn do_syscall(context: *mut ProcessContext) {
@@ -21,18 +56,28 @@ unsafe extern "C" fn do_syscall(context: *mut ProcessContext) {
         9 => c.rcx = crate::task::syscall::sys_getpid(),
         10 => c.rcx = crate::task::syscall::sys_getticks(),
         11 => {
-            if c.rdi == 10
-                && crate::task::sched::CURRENT_TASK_ID.load(core::sync::atomic::Ordering::Relaxed)
-                    == 0
-            {
-                c.cs =
-                    x86_64::structures::gdt::SegmentSelector::new(1, x86_64::PrivilegeLevel::Ring0)
-                        .0 as u64;
-                c.ss =
-                    x86_64::structures::gdt::SegmentSelector::new(2, x86_64::PrivilegeLevel::Ring0)
-                        .0 as u64;
+            let current =
+                crate::task::sched::CURRENT_TASK_ID.load(core::sync::atomic::Ordering::Relaxed);
+            if c.rdi == 10 {
+                // Legacy syscall: PID 0 may switch back to a ring-0 return frame.
+                if current == 0 {
+                    c.cs = x86_64::structures::gdt::SegmentSelector::new(
+                        1,
+                        x86_64::PrivilegeLevel::Ring0,
+                    )
+                    .0 as u64;
+                    c.ss = x86_64::structures::gdt::SegmentSelector::new(
+                        2,
+                        x86_64::PrivilegeLevel::Ring0,
+                    )
+                    .0 as u64;
+                    c.rcx = 0;
+                } else {
+                    c.rcx = u64::MAX;
+                }
+            } else {
+                c.rcx = crate::task::syscall::sys_info(c.rdi);
             }
-            c.rcx = crate::task::syscall::sys_info(c.rdi)
         }
         12 => {
             c.rsi = crate::task::syscall::sys_open(c.rdi as *const u8, c.rcx as usize, c.r10 != 0)

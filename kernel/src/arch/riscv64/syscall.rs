@@ -1,22 +1,13 @@
 use super::task::ProcessContext;
 pub const USER_ECALL_EXCEPTION: usize = 8;
 
-pub fn dispatch_supervisor_ecall(frame: &mut ProcessContext) {
-    dispatch(frame, false);
-    // The bootstrap ecall is made by the supervisor, but exec replaces the
-    // frame with a user context. Return through sret into that context.
-    frame.sstatus &= !(1 << 8);
-    frame.sstatus |= 1 << 5;
-}
-
 pub fn dispatch_user_ecall(frame: &mut ProcessContext) {
-    dispatch(frame, true);
+    // An ecall traps before the instruction retires, so resume after it.
+    frame.sepc = frame.sepc.wrapping_add(4);
+    dispatch(frame);
 }
 
-fn dispatch(frame: &mut ProcessContext, advance_pc: bool) {
-    if advance_pc {
-        frame.sepc = frame.sepc.wrapping_add(4);
-    }
+fn dispatch(frame: &mut ProcessContext) {
     match frame.a7 as usize {
         0 => crate::task::syscall::sys_test(),
         1 => crate::task::syscall::sys_write(

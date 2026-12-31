@@ -1,6 +1,5 @@
 #![no_std]
 #![cfg_attr(target_arch = "x86_64", feature(abi_x86_interrupt))]
-
 #![allow(non_snake_case)]
 #![allow(clippy::result_unit_err)]
 #![allow(clippy::len_without_is_empty)]

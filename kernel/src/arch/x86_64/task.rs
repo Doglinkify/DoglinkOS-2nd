@@ -205,14 +205,7 @@ pub fn enter_task_0() -> ! {
         .as_ref()
         .expect("task: task 0 is missing")
         .context;
-    crate::println!(
-        "[DEBUG] task0 entry rip={:#x} rsp={:#x} cs={:#x} ss={:#x} rflags={:#x}",
-        context.rip,
-        context.rsp,
-        context.cs,
-        context.ss,
-        context.rflags
-    );
+
     unsafe {
         x86_64::instructions::interrupts::disable();
         core::arch::asm!(

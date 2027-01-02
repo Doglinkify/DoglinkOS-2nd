@@ -99,8 +99,8 @@ pub fn do_fork(context: &mut ProcessContext) {
     tasks[new_tid] = Some(new_process);
 }
 
-fn load_executable(task: &mut Process<'_>, context: &mut ProcessContext, path: &str) -> bool {
-    let Ok(file) = crate::vfs::get_file(path) else {
+fn load_executable(task: &mut Process<'_>, context: &mut ProcessContext, path: String) -> bool {
+    let Ok(file) = crate::vfs::get_file(&path) else {
         return false;
     };
     let mut file = file.lock();
@@ -116,7 +116,7 @@ fn load_executable(task: &mut Process<'_>, context: &mut ProcessContext, path: &
     task.fpu_state = FPU_INIT;
     task.fs = 0;
     task.brk = 0;
-    task.exe_path = Some(path.to_owned());
+    task.exe_path = Some(path);
     task.state = ProcessState::Runnable;
     for ph in elf.program_headers {
         if ph.p_type != goblin::elf::program_header::PT_LOAD {
@@ -169,7 +169,7 @@ pub fn create_init_task() {
     let mut tasks = TASKS.lock();
     let mut process = Process::task_0();
     let mut context = ProcessContext::default();
-    if !load_executable(&mut process, &mut context, "/sbin/doglinked") {
+    if !load_executable(&mut process, &mut context, "/sbin/doglinked".to_owned()) {
         panic!("task: unable to load /sbin/doglinked for PID 1");
     }
     process.context = context;
@@ -189,7 +189,7 @@ pub fn do_exec(context: &mut ProcessContext, path_ptr: *const u8, path_len: usiz
     let current = super::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
     let mut tasks = TASKS.lock();
     let task = tasks[current].as_mut().unwrap();
-    if !load_executable(task, context, path) {
+    if !load_executable(task, context, path.to_owned()) {
         return;
     }
     task.context = *context;

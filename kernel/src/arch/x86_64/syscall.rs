@@ -87,12 +87,18 @@ unsafe extern "C" fn do_syscall(context: *mut ProcessContext) {
         14 => c.r10 = crate::task::syscall::sys_seek(c.rsi as usize, c.rdi as usize, c.rcx),
         15 => crate::task::syscall::sys_close(c.rsi as usize),
         16 => crate::task::syscall::sys_remove(c.rdi as *const u8, c.rcx as usize),
+        17 => crate::task::syscall::sys_mount(c),
         18 => c.rsi = crate::task::syscall::sys_opendir(c.rdi as *const u8, c.rcx as usize),
         19 => {
             c.r10 =
                 crate::task::syscall::sys_getdents(c.rsi as usize, c.rdi as *mut _, c.rcx as usize)
         }
         20 => crate::task::syscall::sys_closedir(c.rsi as usize),
+        21 => {
+            let (result, extra) = crate::task::ipc::sys_ipc(c.rdi as usize, c.rsi, c.rdx, c.rcx);
+            c.rax = result;
+            c.rdx = extra;
+        }
         22 => {
             c.r10 =
                 crate::task::syscall::sys_read3(c.rsi as usize, c.rdi as *mut u8, c.rcx as usize)

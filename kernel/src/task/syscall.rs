@@ -152,6 +152,49 @@ pub fn sys_remove(ptr: *const u8, len: usize) {
         core::str::from_utf8(core::slice::from_raw_parts(ptr, len)).unwrap()
     });
 }
+
+#[cfg(target_arch = "x86_64")]
+pub fn sys_mount(context: &mut crate::arch::task::ProcessContext) {
+    use crate::blockdev::partition::ahci::AhciPartition;
+    use crate::blockdev::partition::nvme::NvmePartition;
+    use crate::blockdev::partition::usb::UsbPartition;
+
+    let mountpoint = unsafe {
+        core::str::from_utf8(core::slice::from_raw_parts(
+            context.rdi as *const u8,
+            context.rcx as usize,
+        ))
+        .unwrap()
+    };
+    let mounted = match context.rsi as usize {
+        0 => crate::blockdev::ahci::AHCI
+            .iter()
+            .nth(context.rdx as usize)
+            .and_then(|device| AhciPartition::new(device, context.r9 as usize).ok())
+            .and_then(|partition| {
+                crate::vfs::mount(Some(partition), mountpoint, crate::vfs::get_fat_fs).ok()
+            })
+            .is_some(),
+        1 => crate::blockdev::nvme::NVME
+            .iter()
+            .nth(context.rdx as usize)
+            .and_then(|device| device.into_iter().next())
+            .and_then(|device| NvmePartition::new(device, context.r9 as usize).ok())
+            .and_then(|partition| {
+                crate::vfs::mount(Some(partition), mountpoint, crate::vfs::get_fat_fs).ok()
+            })
+            .is_some(),
+        2 => crate::blockdev::usb::UsbBlockDevice::open(context.rdx as usize)
+            .and_then(|device| UsbPartition::new(device, context.r9 as usize).ok())
+            .and_then(|partition| {
+                crate::vfs::mount(Some(partition), mountpoint, crate::vfs::get_fat_fs).ok()
+            })
+            .is_some(),
+        _ => false,
+    };
+    context.r10 = if mounted { 0 } else { u64::MAX };
+}
+
 pub fn sys_opendir(ptr: *const u8, len: usize) -> u64 {
     let path = unsafe { core::str::from_utf8(core::slice::from_raw_parts(ptr, len)).unwrap() };
     let Some(dir) = crate::vfs::get_directory(path).ok() else {

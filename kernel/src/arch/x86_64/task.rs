@@ -11,6 +11,8 @@ use x86_64::structures::paging::mapper::OffsetPageTable;
 use x86_64::structures::paging::{Mapper, Page, PageTable, PageTableFlags, Size4KiB, Translate};
 use x86_64::structures::tss::TaskStateSegment;
 
+use crate::mm::phys_to_virt;
+
 #[derive(Default, Copy, Clone, Debug)]
 #[repr(C)]
 pub struct ProcessContext {
@@ -41,72 +43,139 @@ const _: () = assert!(core::mem::size_of::<ProcessContext>() == 160);
 pub type ArchPageTable<'a> = OffsetPageTable<'a>;
 pub type ArchFpuState = [u128; 32];
 pub type ArchTls = VirtAddr;
+
 pub fn new_task_0_page_table() -> ArchPageTable<'static> {
     let pa = crate::mm::frame_alloc::alloc_physical_page().unwrap();
     let va = crate::mm::phys_to_virt(pa);
-    let table = unsafe { &mut *(va as *mut x86_64::structures::paging::page_table::PageTable) };
+
+    let table = unsafe { &mut *(va as *mut PageTable) };
+
     let kernel = unsafe {
         &mut *(crate::mm::phys_to_virt(ORIGINAL_KERNEL_ADDRESS_SPACE.0.start_address().as_u64())
-            as *mut x86_64::structures::paging::page_table::PageTable)
+            as *mut PageTable)
     };
-    for (d, s) in table.iter_mut().zip(kernel.iter()) {
-        *d = s.clone();
-    }
-    unsafe {
-        force_user_accessible(table, 4);
-        OffsetPageTable::new(table, VirtAddr::new_truncate(crate::mm::phys_to_virt(0)))
-    }
+
+    r_copy(kernel, table, 4, false, false);
+
+    unsafe { OffsetPageTable::new(table, VirtAddr::new_truncate(crate::mm::phys_to_virt(0))) }
 }
+
 pub fn clone_page_table(page_table: &mut ArchPageTable<'_>) -> ArchPageTable<'static> {
-    let mut child = new_task_0_page_table();
-    let root = page_table.level_4_table();
-    clone_user_table(root, 4, 0, &mut child);
-    child
+    let pa = crate::mm::frame_alloc::alloc_physical_page().unwrap();
+    let va = crate::mm::phys_to_virt(pa);
+
+    let table = unsafe { &mut *(va as *mut PageTable) };
+    let source = page_table.level_4_table_mut();
+
+    r_copy(source, table, 4, true, false);
+
+    unsafe { OffsetPageTable::new(table, VirtAddr::new_truncate(crate::mm::phys_to_virt(0))) }
 }
 
-/// Copy the user address space into a fresh page table. Kernel mappings are
-/// already installed by `new_task_0_page_table`; user pages are copied rather
-/// than shared until x86_64 fork has complete CoW permission handling.
-fn clone_user_table(
-    source: &PageTable,
+fn r_copy(
+    src_table: &mut PageTable,
+    dest_table: &mut PageTable,
     level: u8,
-    base: u64,
-    destination: &mut ArchPageTable<'static>,
+    copying_process: bool,
+    is_user_page: bool,
 ) {
-    const ENTRIES: u64 = 512;
-    const PAGE_SIZE: u64 = crate::mm::frame_alloc::PAGE_SIZE as u64;
-    let span = PAGE_SIZE << (9 * (level - 1));
+    dest_table.zero();
 
-    for index in 0..ENTRIES {
-        let va = base + index * span;
-        if va >= (1 << 47) {
-            break;
-        }
-        let entry = &source[index as usize];
-        if entry.is_unused() {
+    for (index, entry) in src_table.iter_mut().enumerate() {
+        if !entry.flags().contains(PageTableFlags::PRESENT) {
             continue;
         }
 
-        if level == 1 {
-            let old_pa = entry.addr().as_u64();
-            let new_pa = crate::mm::frame_alloc::alloc_physical_page()
-                .expect("task: unable to copy fork page");
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    crate::mm::phys_to_virt(old_pa) as *const u8,
-                    crate::mm::phys_to_virt(new_pa) as *mut u8,
-                    crate::mm::frame_alloc::PAGE_SIZE,
-                );
+        if level == 1 || entry.flags().contains(PageTableFlags::HUGE_PAGE) {
+            let mut flags = entry.flags();
+
+            if is_user_page {
+                crate::mm::frame_alloc::page_incref(entry.addr().as_u64());
+
+                if copying_process {
+                    flags.remove(PageTableFlags::WRITABLE);
+                    entry.set_flags(flags);
+                }
             }
-            map_user_page(destination, va, new_pa, true);
+
+            flags.insert(PageTableFlags::USER_ACCESSIBLE);
+
+            dest_table[index].set_addr(entry.addr(), flags);
+
+            continue;
+        }
+
+        let new_addr = entry.addr().as_u64();
+
+        let new_table_pa = crate::mm::frame_alloc::alloc_physical_page()
+            .expect("task: unable to allocate page table");
+
+        let new_table_va = crate::mm::phys_to_virt(new_table_pa);
+
+        let mut flags = entry.flags();
+        flags.insert(PageTableFlags::USER_ACCESSIBLE);
+
+        dest_table[index].set_addr(PhysAddr::new(new_table_pa), flags);
+
+        let new_table = unsafe { &mut *(new_table_va as *mut PageTable) };
+
+        let new_src = unsafe { &mut *(crate::mm::phys_to_virt(new_addr) as *mut PageTable) };
+
+        if level == 4 {
+            r_copy(new_src, new_table, level - 1, copying_process, index < 256);
         } else {
-            let child =
-                unsafe { &*(crate::mm::phys_to_virt(entry.addr().as_u64()) as *const PageTable) };
-            clone_user_table(child, level - 1, va, destination);
+            r_copy(new_src, new_table, level - 1, copying_process, is_user_page);
         }
     }
 }
-pub fn free_page_table(_page_table: &mut ArchPageTable<'_>, _user_only: bool) {}
+
+pub fn free_page_table(page_table: &mut ArchPageTable<'_>, user_only: bool) {
+    let root = page_table.level_4_table_mut();
+    r_free(root, 4, user_only, false);
+    if !user_only {
+        let root_physical = root as *const _ as u64 - crate::mm::phys_to_virt(0);
+        crate::mm::frame_alloc::dealloc_physical_page(root_physical);
+    }
+}
+
+fn r_free(target_table: &mut PageTable, level: u8, user_only: bool, is_user_page: bool) {
+    let range = if level == 4 && user_only {
+        0..256
+    } else {
+        0..512
+    };
+    for idx in range {
+        let entry = &mut target_table[idx];
+        if !entry.flags().contains(PageTableFlags::PRESENT) {
+            continue;
+        }
+        if level == 1 || entry.flags().contains(PageTableFlags::HUGE_PAGE) {
+            if !user_only || is_user_page {
+                // when user_only is set,  only use page_decref on user pages
+                let addr = entry.addr().as_u64();
+                entry.set_unused();
+                if is_user_page {
+                    crate::mm::frame_alloc::page_decref(addr);
+                    if crate::mm::frame_alloc::page_getref(addr) == 0 {
+                        //crate::println!("[DEBUG] will call dealloc_physical_page on 0x{:x}", addr);
+                        crate::mm::frame_alloc::dealloc_physical_page(addr);
+                    }
+                }
+            }
+            continue;
+        }
+        let target_is_user_page = if level == 4 { idx < 256 } else { is_user_page };
+        if !user_only || target_is_user_page {
+            let new_pa = entry.addr().as_u64();
+            let new_target = unsafe { &mut *(phys_to_virt(new_pa) as *mut PageTable) };
+            r_free(new_target, level - 1, user_only, target_is_user_page);
+            entry.set_unused(); // fuck. i forgot this before
+            crate::mm::frame_alloc::dealloc_physical_page(new_pa);
+        }
+        // fuck. the above set_unused() line was written here
+    }
+}
+
 pub fn map_user_page(page_table: &mut ArchPageTable<'_>, va: u64, pa: u64, writable: bool) {
     let page = Page::<Size4KiB>::containing_address(VirtAddr::new(va));
     let flags = PageTableFlags::PRESENT

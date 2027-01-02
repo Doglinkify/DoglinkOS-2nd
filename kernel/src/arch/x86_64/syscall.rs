@@ -1,4 +1,4 @@
-use crate::task::process::ProcessContext;
+use crate::{arch::task::activate_original_kernel_address_space, task::process::ProcessContext};
 use x86_64::structures::idt::InterruptStackFrame;
 
 #[unsafe(naked)]
@@ -49,7 +49,10 @@ unsafe extern "C" fn do_syscall(context: *mut ProcessContext) {
         1 => crate::task::syscall::sys_write(c.rdi as usize, c.rsi as *const u8, c.rcx as usize),
         2 => crate::task::syscall::sys_fork(c),
         3 => crate::task::syscall::sys_exec(c, c.rdi as *const u8, c.rcx as usize),
-        4 => crate::task::syscall::sys_exit(c),
+        4 => {
+            activate_original_kernel_address_space();
+            crate::task::syscall::sys_exit(c)
+        }
         5 => c.rcx = crate::task::syscall::sys_read(),
         6 => crate::task::syscall::sys_setfsbase(c.rdi),
         7 => c.rsi = crate::task::syscall::sys_brk(c.rdi),

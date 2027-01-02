@@ -219,10 +219,11 @@ fn shell_main_loop() {
         } else if let Some(file_name) = cmd.strip_prefix("file-write ") {
             if let Some(fd) = sys_open(file_name, true) {
                 let mut line_buf = [0u8; 128];
+                let mut len = read_line(&mut line_buf);
                 while line_buf[0] != b'E' || line_buf[1] != b'O' || line_buf[2] != b'F' {
-                    let len = read_line(&mut line_buf);
                     sys_write(fd, str::from_utf8(&line_buf[..len]).unwrap());
                     sys_write(fd, "\n");
+                    len = read_line(&mut line_buf);
                 }
                 sys_close(fd);
             } else {

@@ -57,8 +57,54 @@ pub fn new_task_0_page_table() -> ArchPageTable<'static> {
         OffsetPageTable::new(table, VirtAddr::new_truncate(crate::mm::phys_to_virt(0)))
     }
 }
-pub fn clone_page_table(_page_table: &mut ArchPageTable<'_>) -> ArchPageTable<'static> {
-    new_task_0_page_table()
+pub fn clone_page_table(page_table: &mut ArchPageTable<'_>) -> ArchPageTable<'static> {
+    let mut child = new_task_0_page_table();
+    let root = page_table.level_4_table();
+    clone_user_table(root, 4, 0, &mut child);
+    child
+}
+
+/// Copy the user address space into a fresh page table. Kernel mappings are
+/// already installed by `new_task_0_page_table`; user pages are copied rather
+/// than shared until x86_64 fork has complete CoW permission handling.
+fn clone_user_table(
+    source: &PageTable,
+    level: u8,
+    base: u64,
+    destination: &mut ArchPageTable<'static>,
+) {
+    const ENTRIES: u64 = 512;
+    const PAGE_SIZE: u64 = crate::mm::frame_alloc::PAGE_SIZE as u64;
+    let span = PAGE_SIZE << (9 * (level - 1));
+
+    for index in 0..ENTRIES {
+        let va = base + index * span;
+        if va >= (1 << 47) {
+            break;
+        }
+        let entry = &source[index as usize];
+        if entry.is_unused() {
+            continue;
+        }
+
+        if level == 1 {
+            let old_pa = entry.addr().as_u64();
+            let new_pa = crate::mm::frame_alloc::alloc_physical_page()
+                .expect("task: unable to copy fork page");
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    crate::mm::phys_to_virt(old_pa) as *const u8,
+                    crate::mm::phys_to_virt(new_pa) as *mut u8,
+                    crate::mm::frame_alloc::PAGE_SIZE,
+                );
+            }
+            map_user_page(destination, va, new_pa, true);
+        } else {
+            let child =
+                unsafe { &*(crate::mm::phys_to_virt(entry.addr().as_u64()) as *const PageTable) };
+            clone_user_table(child, level - 1, va, destination);
+        }
+    }
 }
 pub fn free_page_table(_page_table: &mut ArchPageTable<'_>, _user_only: bool) {}
 pub fn map_user_page(page_table: &mut ArchPageTable<'_>, va: u64, pa: u64, writable: bool) {

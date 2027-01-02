@@ -231,19 +231,6 @@ pub fn user_physical_address(page_table: &ArchPageTable<'_>, va: u64) -> Option<
         .map(|address| address.as_u64())
 }
 
-unsafe fn force_user_accessible(table: &mut PageTable, level: usize) {
-    for index in 0..512 {
-        let entry = &mut table[index];
-        if entry.is_unused() {
-            continue;
-        }
-        entry.set_flags(entry.flags() | PageTableFlags::USER_ACCESSIBLE);
-        if level > 1 && !entry.flags().contains(PageTableFlags::HUGE_PAGE) {
-            let child = crate::mm::phys_to_virt(entry.addr().as_u64()) as *mut PageTable;
-            unsafe { force_user_accessible(&mut *child, level - 1) };
-        }
-    }
-}
 pub fn initialize_exec_context(context: &mut ProcessContext, entry: u64, stack: u64) {
     context.rip = entry;
     context.rsp = stack;

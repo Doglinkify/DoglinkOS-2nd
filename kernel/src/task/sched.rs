@@ -6,6 +6,8 @@ use super::process::WaitReason;
 
 pub static CURRENT_TASK_ID: AtomicUsize = AtomicUsize::new(0);
 pub static TOTAL_TICKS: AtomicUsize = AtomicUsize::new(0);
+pub static SCHEDULER_READY: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 pub(crate) const IDLE_TASK_ID: usize = 0;
 
 pub fn block_current(context: &mut ProcessContext, reason: WaitReason) {
@@ -28,10 +30,16 @@ pub fn switch_to(
 }
 
 #[cfg(target_arch = "x86_64")]
-pub(crate) extern "C" fn timer(context: *mut super::process::ProcessContext) {
+pub(crate) extern "C" fn timer(_context: *mut super::process::ProcessContext) {
     crate::apic::local::eoi();
+    // The LAPIC timer is enabled before the initial task table is created.
+    // Do not pass an interrupt frame to the scheduler until task 0 exists;
+    // there is no ProcessContext to save or restore during early boot.
+    if !SCHEDULER_READY.load(Ordering::Acquire) {
+        return;
+    }
     x86_64::instructions::interrupts::disable();
-    schedule(unsafe { &mut *context }, false);
+    schedule(unsafe { &mut *_context }, false);
     TOTAL_TICKS.fetch_add(1, Ordering::Relaxed);
     x86_64::instructions::interrupts::enable();
 }
@@ -51,8 +59,9 @@ pub fn schedule(context: &mut super::process::ProcessContext, current_process_ex
                 tasks[tid].as_mut().unwrap().state = ProcessState::Runnable;
             }
             let process = tasks[tid].as_ref().unwrap();
-            if tid != CURRENT_TASK_ID.load(Ordering::Relaxed)
-                && process.tm > max_tm
+            if tid != IDLE_TASK_ID
+                && tid != CURRENT_TASK_ID.load(Ordering::Relaxed)
+                && (max_tid.is_none() || process.tm > max_tm)
                 && matches!(process.state, ProcessState::Runnable)
             {
                 max_tm = process.tm;
@@ -68,6 +77,7 @@ pub fn schedule(context: &mut super::process::ProcessContext, current_process_ex
         }
         for tid in 0..tasks.len() {
             if let Some(process) = tasks[tid].as_ref()
+                && tid != IDLE_TASK_ID
                 && matches!(process.state, ProcessState::Runnable)
                 && tid != CURRENT_TASK_ID.load(Ordering::Relaxed)
             {
@@ -84,7 +94,8 @@ pub fn schedule(context: &mut super::process::ProcessContext, current_process_ex
                 // Keep a runnable current task rather than forcing a return to
                 // PID 0 merely because its slice expired. PID 0 remains the
                 // fallback for blocking/exiting paths.
-                tasks[current].as_mut().unwrap().tm -= 1;
+                tasks[current].as_mut().unwrap().tm =
+                    tasks[current].as_ref().unwrap().tm.saturating_sub(1);
                 return;
             }
         }
@@ -101,7 +112,8 @@ pub fn schedule(context: &mut super::process::ProcessContext, current_process_ex
         }
     }
     let max_tid = max_tid.unwrap();
-    tasks[max_tid].as_mut().unwrap().tm -= 1;
+
+    tasks[max_tid].as_mut().unwrap().tm = tasks[max_tid].as_ref().unwrap().tm.saturating_sub(1);
     drop(tasks);
     switch_to(context, max_tid, current_process_exited);
 }

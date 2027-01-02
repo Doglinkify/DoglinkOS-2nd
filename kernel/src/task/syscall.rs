@@ -23,6 +23,11 @@ pub fn sys_exit(context: &mut crate::arch::task::ProcessContext) {
     crate::task::process::do_exit(context);
 }
 pub fn sys_read() -> u64 {
+    // A PS/2 byte can arrive between the IRQ acknowledgement and the next
+    // polling interval. Poll once while a task is blocked in the legacy
+    // non-blocking stdin ABI so QMP-injected keyboard input cannot be lost.
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::inputdev::poll_once();
     crate::stdio::read_stdin().unwrap_or(0xff) as u64
 }
 #[cfg(target_arch = "x86_64")]

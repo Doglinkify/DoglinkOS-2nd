@@ -58,7 +58,9 @@ pub extern "x86-interrupt" fn handler1(_: InterruptStackFrame) {
         "push rbx",
         "push rax",
         // Fifteen registers are saved, so the hardware frame starts at +120.
-        // A CPL0 frame has no RSP/SS; synthesize those ProcessContext slots.
+        // A user-mode frame already contains the complete five-slot iret
+        // frame and can be passed to the scheduler as-is. A CPL0 frame needs
+        // synthetic RSP/SS slots for ProcessContext.
         "test byte ptr [rsp + 128], 3",
         "jnz 2f",
         "lea rax, [rsp + 144]",
@@ -67,20 +69,19 @@ pub extern "x86-interrupt" fn handler1(_: InterruptStackFrame) {
         "2:",
         "mov rdi, rsp",
         "call {timer}",
-        // A user target already has the complete five-slot frame.
+        // timer() replaced the current stack's ProcessContext with the
+        // selected target context. Branch on the target CS, not the original
+        // interrupt source's CS.
         "test byte ptr [rsp + 128], 3",
         "jnz 3f",
-        // For a CPL0 target, iretq will not load RSP. Copy the complete
-        // ProcessContext, including the synthetic RSP/SS slots, to the target
-        // kernel stack. The destination is 144 bytes below the post-iret stack pointer.
+        // A CPL0 target has no RSP/SS in its hardware iret frame. Copy the
+        // 18 words consumed by the register pops and RIP/CS/RFLAGS.
         "mov rdi, rsp",
         "mov rax, [rdi + 144]",
         "sub rax, 144",
         "mov rsi, rdi",
         "mov rdi, rax",
-        "mov rcx, 20",
-        // User code may leave DF set with `std`; interrupt entry preserves it.
-        // Always copy the target frame in ascending address order.
+        "mov rcx, 18",
         "cld",
         "rep movsq",
         "mov rsp, rax",

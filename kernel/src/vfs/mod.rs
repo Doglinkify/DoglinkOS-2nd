@@ -26,6 +26,40 @@ pub fn has_cmdline_flag(flag: &str) -> bool {
 
 static MOUNT_TABLE: Lazy<Vec<(String, Arc<dyn VfsDirectory + 'static>)>> = Lazy::new(Vec::new);
 
+fn mount_matches(path: &str, mountpoint: &str) -> bool {
+    path == mountpoint.trim_end_matches('/')
+        || path == mountpoint
+        || (path.starts_with(mountpoint) && mountpoint.ends_with('/'))
+}
+
+fn mount_relative_path<'a>(path: &'a str, mountpoint: &str) -> &'a str {
+    let prefix_len = mountpoint.trim_end_matches('/').len();
+    let relative = &path[prefix_len..];
+    if relative.is_empty() { "/" } else { relative }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mount_matches, mount_relative_path};
+
+    #[test]
+    fn mountpoints_match_root_and_children_but_not_prefixes() {
+        assert!(mount_matches("/dev", "/dev/"));
+        assert!(mount_matches("/dev/", "/dev/"));
+        assert!(mount_matches("/dev/stdout", "/dev/"));
+        assert!(mount_matches("/proc/1/exe", "/proc/"));
+        assert!(!mount_matches("/device", "/dev/"));
+        assert!(!mount_matches("/process", "/proc/"));
+    }
+
+    #[test]
+    fn mount_relative_path_normalizes_mount_root() {
+        assert_eq!(mount_relative_path("/dev", "/dev/"), "/");
+        assert_eq!(mount_relative_path("/dev/", "/dev/"), "/");
+        assert_eq!(mount_relative_path("/dev/stdout", "/dev/"), "/stdout");
+    }
+}
+
 pub trait VfsDirectory: Send + Sync {
     fn file(&self, path: &str) -> Result<Arc<Mutex<dyn VfsFile + '_>>, ()>;
     fn directory(&self, path: &str) -> Result<Arc<Mutex<dyn VfsDirHandle + '_>>, ()>;
@@ -144,15 +178,20 @@ where
 {
     let filesystem = fs(device)?;
     unsafe {
-        (*Lazy::as_mut_ptr(&MOUNT_TABLE)).push((path.to_owned(), filesystem));
+        let mounts = &mut *Lazy::as_mut_ptr(&MOUNT_TABLE);
+        mounts.push((path.to_owned(), filesystem));
+        // A mount must shadow the root initrd mount for all of its subtree.
+        // Keep the most specific mount first so /dev and /proc cannot be
+        // swallowed if the initrd happens to contain matching directories.
+        mounts.sort_by(|left, right| right.0.len().cmp(&left.0.len()));
     }
     Ok(())
 }
 
 pub fn get_file(path: &str) -> Result<Arc<Mutex<dyn VfsFile>>, ()> {
     for fs in MOUNT_TABLE.iter() {
-        if path.starts_with(&fs.0)
-            && let Ok(res) = fs.1.file(&path[(fs.0.len() - 1)..])
+        if mount_matches(path, &fs.0)
+            && let Ok(res) = fs.1.file(mount_relative_path(path, &fs.0))
         {
             return Ok(res);
         }
@@ -162,8 +201,8 @@ pub fn get_file(path: &str) -> Result<Arc<Mutex<dyn VfsFile>>, ()> {
 
 pub fn get_directory(path: &str) -> Result<Arc<Mutex<dyn VfsDirHandle>>, ()> {
     for fs in MOUNT_TABLE.iter() {
-        if path.starts_with(&fs.0)
-            && let Ok(res) = fs.1.directory(&path[(fs.0.len() - 1)..])
+        if mount_matches(path, &fs.0)
+            && let Ok(res) = fs.1.directory(mount_relative_path(path, &fs.0))
         {
             return Ok(res);
         }
@@ -173,8 +212,9 @@ pub fn get_directory(path: &str) -> Result<Arc<Mutex<dyn VfsDirHandle>>, ()> {
 
 pub fn create_file_or_open_existing(path: &str) -> Result<Arc<Mutex<dyn VfsFile>>, ()> {
     for fs in MOUNT_TABLE.iter() {
-        if path.starts_with(&fs.0)
-            && let Ok(res) = fs.1.create_file_or_open_existing(&path[(fs.0.len() - 1)..])
+        if mount_matches(path, &fs.0)
+            && let Ok(res) =
+                fs.1.create_file_or_open_existing(mount_relative_path(path, &fs.0))
         {
             return Ok(res);
         }
@@ -184,7 +224,7 @@ pub fn create_file_or_open_existing(path: &str) -> Result<Arc<Mutex<dyn VfsFile>
 
 pub fn remove_file(path: &str) {
     for fs in MOUNT_TABLE.iter() {
-        if path.starts_with(&fs.0) && fs.1.remove(&path[(fs.0.len() - 1)..]) {
+        if mount_matches(path, &fs.0) && fs.1.remove(mount_relative_path(path, &fs.0)) {
             break;
         }
     }

@@ -43,6 +43,7 @@ pub extern "x86-interrupt" fn syscall_handler(_: InterruptStackFrame) {
 
 unsafe extern "C" fn do_syscall(context: *mut ProcessContext) {
     let c = unsafe { &mut *context };
+
     match c.rax as usize {
         0 => crate::task::syscall::sys_test(),
         1 => crate::task::syscall::sys_write(c.rdi as usize, c.rsi as *const u8, c.rcx as usize),

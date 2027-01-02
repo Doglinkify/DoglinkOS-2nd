@@ -42,6 +42,7 @@ impl Process<'_> {
         let mut files = [const { None }; 64];
         files[0] = crate::vfs::get_file("/dev/stderr").ok();
         files[1] = crate::vfs::get_file("/dev/stdout").ok();
+
         Self {
             page_table: crate::arch::task::new_task_0_page_table(),
             context: ProcessContext::default(),
@@ -85,7 +86,7 @@ impl Process<'_> {
 pub static TASKS: Mutex<Vec<Option<Process>>> = Mutex::new(Vec::new());
 
 pub fn do_fork(context: &mut ProcessContext) {
-    static NEXT_TID: AtomicUsize = AtomicUsize::new(0);
+    static NEXT_TID: AtomicUsize = AtomicUsize::new(1);
     let new_tid = NEXT_TID.fetch_add(1, Ordering::Relaxed) + 1;
     let mut tasks = TASKS.lock();
     let new_process = tasks[super::sched::CURRENT_TASK_ID.load(Ordering::Relaxed)]
@@ -172,6 +173,7 @@ pub fn create_init_task() {
         panic!("task: unable to load /sbin/doglinked for PID 1");
     }
     process.context = context;
+
     if tasks.len() <= 1 {
         tasks.resize_with(2, || None);
     }
@@ -179,13 +181,17 @@ pub fn create_init_task() {
 }
 
 pub fn do_exec(context: &mut ProcessContext, path_ptr: *const u8, path_len: usize) {
-    let path =
-        unsafe { core::str::from_utf8(core::slice::from_raw_parts(path_ptr, path_len)).unwrap() }
-            .to_owned();
+    let Ok(path) =
+        (unsafe { core::str::from_utf8(core::slice::from_raw_parts(path_ptr, path_len)) })
+    else {
+        return;
+    };
     let current = super::sched::CURRENT_TASK_ID.load(Ordering::Relaxed);
     let mut tasks = TASKS.lock();
     let task = tasks[current].as_mut().unwrap();
-    let _ = load_executable(task, context, &path);
+    if !load_executable(task, context, path) {
+        return;
+    }
     task.context = *context;
 }
 
@@ -202,5 +208,6 @@ pub fn do_exit(context: &mut ProcessContext) {
         }
         tasks[current] = None;
     }
+
     super::sched::schedule(context, true);
 }

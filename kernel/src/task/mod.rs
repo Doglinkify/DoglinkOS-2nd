@@ -15,5 +15,6 @@ pub fn init() -> ! {
         crate::arch::task::activate_address_space(&tasks[0].as_ref().unwrap().page_table);
     }
     self::process::create_init_task();
+    self::sched::SCHEDULER_READY.store(true, core::sync::atomic::Ordering::Release);
     crate::arch::task::enter_task_0()
 }

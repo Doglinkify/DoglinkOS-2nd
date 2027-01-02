@@ -36,6 +36,8 @@ pub struct ProcessContext {
     pub ss: u64,
 }
 
+const _: () = assert!(core::mem::size_of::<ProcessContext>() == 160);
+
 pub type ArchPageTable<'a> = OffsetPageTable<'a>;
 pub type ArchFpuState = [u128; 32];
 pub type ArchTls = VirtAddr;
